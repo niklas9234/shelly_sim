@@ -1,0 +1,4 @@
+.sim/
+node_modules/
+coverage/
+*.log

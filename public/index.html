@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brennerlabor · Shelly i4 Gen4</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="mast-inner">
+      <a class="brand" href="#pruefstand" aria-label="Brennerlabor Prüfstand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Brennerlabor</a>
+      <nav aria-label="Ansicht"><a href="#pruefstand" aria-current="page">Prüfstand</a><a href="#speicher">Speicherdiagnose</a></nav>
+      <span class="device"><span class="led"></span>Shelly i4 Gen4</span>
+    </div>
+  </header>
+  <main>
+    <div id="feedback" role="status" hidden></div>
+    <section id="pruefstand" aria-labelledby="dashboard-title">
+      <div class="pagehead">
+        <div><p class="eyebrow"><span class="short-line"></span>Lokaler Simulator</p><h1 id="dashboard-title">Brennerprüfstand</h1></div>
+        <button data-action="restart" class="button subtle"><span aria-hidden="true">↻</span> Shelly neu starten</button>
+      </div>
+      <div class="control-grid">
+        <section class="panel signal">
+          <div class="panel-top"><h2>Eingangssignal</h2><code class="terminal">input:0</code></div>
+          <div class="signal-line"><span id="signal-lamp" class="signal-lamp"></span><strong id="input-state">Wird geladen</strong></div>
+          <div class="trace">
+            <canvas id="signal-trace" role="img" aria-label="Aufgezeichnete Brennerlaufzeit der letzten Stunde"></canvas>
+            <div class="trace-scale"><span>−60 min</span><span>Aufgezeichnete Laufzeit</span><span>Jetzt</span></div>
+          </div>
+          <div class="switches"><button data-input="true" class="button ignite"><span class="switch-on" aria-hidden="true"></span>Brenner EIN</button><button data-input="false" class="button extinguish"><span class="switch-off" aria-hidden="true"></span>Brenner AUS</button></div>
+        </section>
+        <section class="panel time">
+          <div class="panel-top"><h2>Virtuelle Uhr</h2><span class="utc">UTC</span></div>
+          <div class="clock" id="clock">--:--:--</div><div class="clock-date" id="clock-date">–</div>
+          <div class="sync-row"><span id="sync-state" class="pill">–</span><button id="sync-toggle" class="text-button">Zeit synchronisieren</button></div>
+          <div class="presets" aria-label="Virtuelle Zeit vorspulen"><button data-seconds="60">+1 min</button><button data-seconds="600">+10 min</button><button data-seconds="3600">+1 h</button><button data-seconds="21600">+6 h</button><button data-seconds="86400">+1 Tag</button></div>
+          <details class="custom-time"><summary>Zeit manuell einstellen</summary>
+            <form id="advance-form"><label for="seconds">Vorspulen in Sekunden</label><div class="field-row"><input id="seconds" type="number" step="1" min="1" required value="3720"><button class="button subtle">Vorspulen</button></div></form>
+            <form id="time-form"><label for="time-value">Datum und Uhrzeit (UTC)</label><div class="field-row"><input id="time-value" type="datetime-local" step="1" required><button class="button subtle">Setzen</button></div></form>
+          </details>
+        </section>
+      </div>
+      <div class="metric-grid">
+        <div class="metric"><span>Abgeschlossene Läufe</span><strong id="run-count">–</strong><small id="sequence">Sequenz –</small></div>
+        <div class="metric"><span>Offener Brennerlauf</span><strong id="open-run">–</strong><small id="open-start">Startzeit –</small></div>
+        <div class="metric"><span>Speicherbelegung</span><strong id="storage-percent">–</strong><small id="storage-total">–</small></div>
+        <div class="metric"><span>Runtime-Uptime</span><strong id="uptime">–</strong><small id="runtime-state">–</small></div>
+      </div>
+      <div class="alert" id="warnings" role="status" hidden></div>
+      <section class="panel history">
+        <div class="table-heading"><h2>Brennerintervalle</h2><span class="pill" id="history-state">Historie wird geladen</span></div>
+        <div class="table-scroll"><table><thead><tr><th>Sequenz</th><th>Start (UTC)</th><th>Ende (UTC)</th><th>Dauer</th></tr></thead><tbody id="history-body"></tbody></table></div>
+        <div id="empty" class="empty" hidden><span class="interval-icon" aria-hidden="true"></span><strong>Noch keine Intervalle</strong><span>Schalte den Brenner ein, spule die Uhr vor und schalte ihn wieder aus.</span></div>
+        <div class="pager" id="pager" hidden><button class="button subtle" id="prev">Zurück</button><span id="page-info"></span><button class="button subtle" id="next">Weiter</button></div>
+      </section>
+    </section>
+    <section id="speicher" aria-labelledby="storage-title" hidden>
+      <div class="pagehead"><div><p class="eyebrow"><span class="short-line"></span>Script.storage</p><h1 id="storage-title">Speicherdiagnose</h1></div></div>
+      <div class="metric-grid storage-metrics">
+        <div class="metric"><span>Verwendete Keys</span><strong id="key-count">–</strong><small>12 verfügbare Einträge</small></div>
+        <div class="metric"><span>Gespeicherte Values</span><strong id="value-bytes">–</strong><small>Jeweils bis zu 1.024 Byte</small></div>
+        <div class="metric"><span>Geschätzte Restkapazität</span><strong id="remaining">–</strong><small>Intervalle bis zur Rotation</small></div>
+      </div>
+      <section class="panel diagnostic"><div class="table-heading"><h2>Storage-Keys</h2><span id="storage-health" class="pill">–</span></div><p class="panel-note">Öffne einen Key, um den gespeicherten Rohwert zu lesen.</p><div id="keys"></div></section>
+      <div class="diagnostic-grid">
+        <section class="panel"><div class="panel-top"><h2>Kodierungsvergleich</h2></div><p class="panel-note">Messreihe pro Block mit 1.024 Byte.</p><div class="table-scroll"><table><thead><tr><th>Kodierung</th><th>Intervalle</th><th>Byte</th></tr></thead><tbody id="bench"></tbody></table></div></section>
+        <section class="panel failure"><div class="panel-top"><h2>Fehlersimulation</h2></div>
+          <form id="corrupt-form"><label for="target-key">Gespeicherten Key beschädigen</label><div class="field-row"><select id="target-key" required></select><button class="button subtle">Beschädigen</button></div></form>
+          <form id="crash-form"><label for="writes">Runtime-Ausfall nach Schreibvorgängen</label><div class="field-row"><input type="number" id="writes" min="1" step="1" value="1" required><button class="button subtle">Ausfall vormerken</button></div></form>
+          <div class="restart-options"><label><input id="restart-off" type="checkbox"> Eingang beim Neustart auf AUS setzen</label><label><input id="restart-unsynced" type="checkbox"> Mit unsynchronisierter Uhr starten</label><button data-action="restart-custom" class="button subtle">Shelly neu starten</button></div>
+          <button data-action="clear" class="text-button danger">Gesamten Storage löschen</button>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "shelly-i4-burner-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lokaler Shelly-i4-Gen4-Simulator mit persistentem Brennerlogger",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "check": "node scripts/check-device.js",
+    "benchmark": "node scripts/benchmark.js"
+  }
+}
