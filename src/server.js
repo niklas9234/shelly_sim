@@ -6,6 +6,8 @@ import { Simulator } from './simulator.js';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
+  ['/device', ['device.html', 'text/html']],
+  ['/device.js', ['device.js', 'text/javascript']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']]
 ]);
@@ -56,11 +58,13 @@ export function createServer(simulator) {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
       if (req.method === 'GET' && assets.has(path)) {
-        const [file, type] = assets.get(path);
+        const assetPath = path === '/' && !simulator.burnerLab ? '/device' : path;
+        const [file, type] = assets.get(assetPath);
         const body = await readFile(new URL('../public/' + file, import.meta.url));
         res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
         return res.end(body);
       }
+      if (path === '/sim/device' && req.method === 'GET') return json(res, 200, simulator.deviceState());
       if (path === '/sim/state' && req.method === 'GET') return json(res, 200, simulator.state());
       if (path.startsWith('/sim/')) {
         if (req.method !== 'POST') throw failure(405, 'POST erforderlich.');
@@ -107,7 +111,7 @@ export function createServer(simulator) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT ?? 8080);
-  const server = createServer(new Simulator(resolve(process.env.SIM_DIR || '.sim')));
+  const server = createServer(new Simulator(resolve(process.env.SIM_DIR || '.sim'), process.argv[2]));
   server.listen(port, host, () => {
     console.log('Simulator running at http://' + (host === '127.0.0.1' ? 'localhost' : host) + ':' + server.address().port);
   });

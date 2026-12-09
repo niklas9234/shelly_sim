@@ -26,6 +26,7 @@ function checkBoolean(value, name) {
 export class Runtime {
   #context;
   #compiled;
+  #scriptConsole;
   #storage;
   #statuses;
   #rpcs;
@@ -37,9 +38,10 @@ export class Runtime {
   #dispatch = new vm.Script('__deliverShellyCallback()', {filename: 'shelly-event'});
   #running = false;
 
-  constructor({storage, scriptSource, epoch = 1797008400, input = false, synced = true}) {
+  constructor({storage, scriptSource, filename = "shelly-script.js", scriptConsole = console, epoch = 1797008400, input = false, synced = true}) {
     this.#storage = storage;
-    this.#compiled = new vm.Script(scriptSource, {filename: 'device/burner_logger.js'});
+    this.#compiled = new vm.Script(scriptSource, {filename});
+    this.#scriptConsole = scriptConsole;
     this.#clock = new Clock(epoch, synced);
     this.restart({input, synced});
   }
@@ -151,7 +153,7 @@ export class Runtime {
         },
         removeRpcHandler: (handle) => { this.#rpcs.delete(handle); }
       },
-      console: {log: console.log, warn: console.warn, error: console.error}
+      console: {log: this.#scriptConsole.log, warn: this.#scriptConsole.warn, error: this.#scriptConsole.error}
     };
     Object.defineProperty(globals, '__deliverShellyCallback', {value: () => this.#pending()});
     this.#context = vm.createContext(globals, {
