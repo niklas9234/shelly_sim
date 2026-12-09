@@ -1,4 +1,26 @@
-# Brennerlabor für den Shelly i4 Gen4
+# Shelly i4 Gen4 zum Ausprobieren
+
+Mit Node.js ab Version 20 kannst du im Projektverzeichnis eine einzelne JavaScript-Datei auf dem virtuellen Shelly starten. Das erste Beispiel besteht aus einer Zeile: `console.log("Hallo Shelly!");`.
+
+```sh
+npm start -- device/examples/01_hello.js
+```
+
+Im Terminal erscheint `[SCRIPT] Hallo Shelly!`. Öffne `http://localhost:8080`, um dieselbe Ausgabe in der Script-Console zu sehen. Dort kannst du den Eingang schalten, die virtuelle Uhr vorspulen und das geladene Script neu starten. Die Ansicht zeigt die letzten 200 Console-Meldungen mit ihrer Stufe (log, warn oder error).
+
+**Dein eigenes Script:** Erstelle `device/hello.js` in einem Texteditor. Schon eine leere Datei lässt sich starten. Füge dann `console.log("Hallo Shelly!");` ein und speichere. Beende den bisherigen Server mit Strg+C und starte `npm start -- device/hello.js`. Der Pfad hinter `--` wählt das Script. Nach Dateiänderungen den Startbefehl erneut ausführen. Der Neustart-Knopf im Browser startet die bereits geladene Version in einem frischen Script-Kontext.
+
+| Nächster Versuch | Startbefehl | Was du beobachten kannst |
+| --- | --- | --- |
+| Gerätestatus lesen | `npm start -- device/examples/02_device_status.js` | Eingang und Systemzeit erscheinen beim Start. Schalte EIN und starte das Script im Browser neu, um den neuen Wert zu lesen. |
+| Änderungen beobachten | `npm start -- device/examples/03_input_watch.js` | Klicke abwechselnd auf EIN und AUS. Jede Flanke erzeugt eine Ausgabe. |
+
+Alle Scripts erhalten dieselben simulierten Globals `Shelly`, `Script`, `Timer` und `console`. Eingang und Uhr gehören zum virtuellen Gerät. Der persistente Script-Speicher gehört zur jeweiligen Scriptdatei. Eigene Scripts bekommen unter `.sim/scripts/` je Dateipfad einen eigenen Speicher.
+
+## Anwendung: Brennerlabor
+
+Ohne Pfadangabe lädt `npm start` wie bisher `device/burner_logger.js` und öffnet auf der Startseite das Brennerlabor. Die allgemeine Script-Console ist auch dort über den Link **Script-Console** erreichbar.
+
 
 Das Brennerlabor macht aus zwei Schaltflanken einen Messwert. Auf dem späteren Gerät bedeutet `input:0.state === true`, dass das B4-Betriebssignal anliegt und der Brenner läuft. Das Gerätescript hält den Startzeitpunkt fest. Beim Ausschalten speichert es Sequenznummer, Start und Ende. Eine Handy- oder Web-App kann diese Rohdaten über HTTP abrufen und daraus ihre eigenen Verbrauchs- und Kostenrechnungen ableiten.
 

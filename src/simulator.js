@@ -1,11 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { format } from 'node:util';
 import { Storage } from './runtime/storage.js';
 import { Runtime } from './runtime/runtime.js';
 import { benchmark } from './benchmark.js';
 
 const initialHardware = { epoch: Date.UTC(2026, 11, 11, 17) / 1000, input: false, synced: true };
-const sourceFile = new URL('../device/burner_logger.js', import.meta.url);
+const projectRoot = fileURLToPath(new URL('../', import.meta.url));
+const defaultScript = join(projectRoot, 'device/burner_logger.js');
 
 function boolean(value, name) {
   if (typeof value !== 'boolean') throw new TypeError(name + ' muss true oder false sein.');
@@ -28,15 +32,31 @@ function checkHardware(data) {
 }
 
 export class Simulator {
-  constructor(directory) {
+  constructor(directory, scriptPath = defaultScript) {
     mkdirSync(directory, { recursive: true });
     this.hardwareFile = join(directory, 'hardware.json');
     const hardware = existsSync(this.hardwareFile)
       ? checkHardware(JSON.parse(readFileSync(this.hardwareFile, 'utf8')))
       : initialHardware;
-    this.storage = new Storage(join(directory, 'script-storage.json'));
-    this.runtime = new Runtime({ ...hardware, storage: this.storage, scriptSource: readFileSync(sourceFile, 'utf8') });
-    this.formats = benchmark();
+    const filename = resolve(scriptPath);
+    this.script = relative(projectRoot, filename);
+    this.burnerLab = filename === defaultScript;
+    const scriptId = createHash('sha256').update(this.script).digest('hex');
+    const storageFile = this.burnerLab ? 'script-storage.json' : join('scripts', scriptId + '.json');
+    this.storage = new Storage(join(directory, storageFile));
+    this.logs = [];
+    const scriptConsole = {};
+    for (const level of ['log', 'warn', 'error']) {
+      scriptConsole[level] = (...args) => {
+        const message = format(...args);
+        console[level]('[SCRIPT] ' + message);
+        this.logs.push({ level, message: message.slice(0, 4096) });
+        if (this.logs.length > 200) this.logs.shift();
+      };
+    }
+    this.runtime = new Runtime({ ...hardware, filename, scriptConsole, storage: this.storage,
+      scriptSource: readFileSync(filename, 'utf8') });
+    if (this.burnerLab) this.formats = benchmark();
   }
 
   saveHardware(changes = {}) {
@@ -109,7 +129,14 @@ export class Simulator {
     }
   }
 
+  deviceState() {
+    const rt = this.runtime;
+    return { script: this.script, input: rt.input, epoch: rt.epoch, synced: rt.synced,
+      running: rt.running, sys: rt.sys(), console: this.logs };
+  }
+
   state() {
+    if (!this.burnerLab) return this.deviceState();
     const rt = this.runtime;
     const storage = [];
     for (let i = 0, size = this.storage.length; i < size; i++) {
