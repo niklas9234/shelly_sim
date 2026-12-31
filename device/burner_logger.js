@@ -1,5 +1,10 @@
-// Shelly i4 Gen4, input:0 configured as a switch. All stored text is ASCII.
+// Shelly i4 Gen3, input:0 configured as a switch. All stored text is ASCII.
 // Keep only one small descriptor per block in memory. Load rows on demand.
+// Set true only for installations with an independently synchronized clock.
+let useSystemClock = false;
+let firstThisBoot = 0;
+let firstPending = null;
+let latestEnd = 0;
 let blocks = [];
 let order = [];
 let count = 0;
@@ -92,9 +97,17 @@ function saveMeta() {
 
 function decodeRow(s) {
   let f = s.split(',');
-  if (f.length !== 3) return null;
+  let relative = f.length === 4 && f[3] === 'u';
+  if (!relative && f.length !== 3) return null;
   let row = {seq: decimal(f[0]), start: decimal(f[1]), end: decimal(f[2])};
   if (row.seq < 1 || row.start < 0 || row.end < row.start) return null;
+  if (relative) {
+    // Reserve room for two Unix timestamps and checksum growth on conversion.
+    if (row.start < 100000000000 || row.end >= 200000000000) return null;
+    row.start -= 100000000000;
+    row.end -= 100000000000;
+    row.relative = true;
+  }
   return row;
 }
 
@@ -105,14 +118,16 @@ function inspectBlock(id, raw) {
   let first = decodeRow(rows[0]);
   if (first === null) return null;
   let prev = first;
+  let end = first.relative ? 0 : first.end;
   let gap = false;
   for (let i = 1; i < rows.length; i++) {
     let row = decodeRow(rows[i]);
-    if (row === null || row.seq <= prev.seq || row.start < prev.end) return null;
+    if (row === null || row.seq <= prev.seq || (!row.relative && row.start < end)) return null;
+    if (!row.relative) end = row.end;
     if (row.seq !== prev.seq + 1) gap = true;
     prev = row;
   }
-  return {id: id, first: first, last: prev, count: rows.length, bytes: raw.length, gap: gap};
+  return {datedEnd: end, id: id, first: first, last: prev, count: rows.length, bytes: raw.length, gap: gap};
 }
 
 function integrityError(message) {
@@ -144,7 +159,7 @@ function readBlocks() {
     if (current.first.seq === 1 && current.id !== 0) integrityError('First sequence outside b0');
     if (order.length > 0) {
       let prev = order[order.length - 1];
-      if (current.first.seq <= prev.last.seq || current.first.start < prev.last.end) {
+      if (current.first.seq <= prev.last.seq || (!current.first.relative && current.first.start < latestEnd)) {
         integrityError('Conflicting sequence or times in b' + current.id);
         continue;
       }
@@ -153,6 +168,7 @@ function readBlocks() {
       }
     }
     if (current.gap) integrityError('Sequence gap in b' + current.id);
+    if (current.datedEnd > latestEnd) latestEnd = current.datedEnd;
     blocks[current.id] = current;
     order.push(current);
     count += current.count;
@@ -195,8 +211,6 @@ function boot() {
     meta.warning = paused ? meta.warning : 'Reconstructed metadata from blocks; open start unknown';
     meta.incomplete = true;
   }
-  // The new block may already be durable while metadata still describes its
-  // open run. Consume that start only if this exact row proves completion.
   if (hi !== null && hi.seq === meta.high + 1 && hi.start === meta.open) meta.open = null;
   if (meta.high > high) integrityError('Missing newest intervals referenced by metadata');
   if (meta.high < high || meta.first !== low) {
@@ -210,8 +224,12 @@ function boot() {
   }
   if (low > 1) meta.truncated = true;
   let state = Shelly.getComponentStatus('input:0').state;
+  if (!useSystemClock && meta.open !== null) {
+    loseRun('Restart during run; continuity unknown');
+    meta.orphan = null;
+  }
   if (meta.open !== null && !state) loseRun('Input off at boot; end of open run unknown');
-  if (meta.open !== null && hi !== null && meta.open < hi.end) loseRun('Open start overlaps history');
+  if (meta.open !== null && meta.open < latestEnd) loseRun('Open start overlaps history');
   if (state && meta.open === null) {
     meta.incomplete = true;
     if (!paused) meta.warning = 'Input on at boot; start unknown';
@@ -220,6 +238,7 @@ function boot() {
 }
 
 function formatRow(row) {
+  if (row.relative) return row.seq + ',' + (100000000000 + row.start) + ',' + (100000000000 + row.end) + ',u';
   return row.seq + ',' + row.start + ',' + row.end;
 }
 
@@ -262,17 +281,86 @@ function appendRun(row) {
   }
   count++;
   meta.first = order[0].first.seq;
+  if (!row.relative) latestEnd = row.end;
+  else if (firstPending === null) firstPending = row.start;
   meta.high = row.seq;
   return true;
+}
+
+// A phone anchor is valid only for this boot. Never change the system clock.
+let phoneBase = null;
+
+function loggerTime(sys) {
+  if (phoneBase !== null) return phoneBase + sys.uptime;
+  return useSystemClock ? sys.unixtime : null;
+}
+
+// Each replacement is independently durable. After interruption, unconverted
+// rows remain undated and cannot be attributed to a different boot.
+function dateRuns(base) {
+  for (let i = 0; i < order.length; i++) {
+    let block = order[i];
+    if (block.last.seq < firstThisBoot) continue;
+    let key = 'b' + block.id;
+    let payload = unpack(Script.storage.getItem(key));
+    if (payload === null) {
+      integrityError('Invalid checksum while dating runs');
+      return false;
+    }
+    let rows = payload.split(';');
+    for (let j = 0; j < rows.length; j++) {
+      let row = decodeRow(rows[j]);
+      if (row.seq >= firstThisBoot && row.relative) {
+        rows[j] = formatRow({seq: row.seq, start: row.start + base, end: row.end + base});
+      }
+    }
+    let raw = pack(rows.join(';'));
+    let updated = inspectBlock(block.id, raw);
+    if (updated === null || raw.length > 1024) return false;
+    Script.storage.setItem(key, raw);
+    blocks[block.id] = updated;
+    order[i] = updated;
+    latestEnd = updated.last.end;
+  }
+  return true;
+}
+
+function syncClock(request, params) {
+  let now = params && params.epoch;
+  let sys = Shelly.getComponentStatus('sys');
+  if (!uint(now) || now < 1704067200 || now >= 4102444800 || !uint(sys.uptime)) {
+    request.error(-32602, 'Invalid phone time');
+    return;
+  }
+  let base = now - sys.uptime;
+  let earliest = now;
+  if (firstPending !== null) earliest = base + firstPending;
+  else if (meta.open !== null && phoneBase === null && !useSystemClock) earliest = base + meta.open;
+  if (paused || earliest < latestEnd || base < 0 ||
+      (meta.open !== null && (phoneBase !== null || useSystemClock))) {
+    request.result({accepted: false});
+    return;
+  }
+  if (firstPending !== null && !dateRuns(base)) {
+    request.error(-32603, 'Damaged log');
+    return;
+  }
+  if (meta.open !== null) {
+    meta.open += base;
+    saveMeta();
+  }
+  firstPending = null;
+  phoneBase = base;
+  lastTime = now;
+  lastUptime = sys.uptime;
+  request.result({accepted: true});
 }
 
 function onInput(event) {
   if (paused) return;
   if (event.component !== 'input:0' && event.component !== 'sys') return;
   let sys = Shelly.getComponentStatus('sys');
-  let now = sys.unixtime;
-  // Both counters have second resolution. Allow one second of rounding when
-  // comparing elapsed wall time to uptime within this boot.
+  let now = loggerTime(sys);
   let rollback = uint(now) && lastTime !== null &&
     (now < lastTime || (uint(sys.uptime) && now + 1 < lastTime + sys.uptime - lastUptime));
   lastTime = uint(now) ? now : null;
@@ -283,17 +371,18 @@ function onInput(event) {
     saveMeta();
   }
   if (event.component !== 'input:0' || !event.delta || typeof event.delta.state !== 'boolean') return;
-  let last = lastRow();
+  let relative = !useSystemClock && phoneBase === null;
+  if (relative) now = sys.uptime;
   if (event.delta.state) {
     if (meta.open !== null) return;
     if (!uint(now)) loseRun('Start observed without synchronized time');
-    else if (last !== null && now < last.end) loseRun('Start precedes previous end');
+    else if (!relative && now < latestEnd) loseRun('Start precedes previous end');
     else meta.open = now;
   } else {
     if (meta.open === null) return;
     if (!uint(now)) loseRun('End observed without synchronized time');
     else if (now < meta.open) loseRun('End precedes start; clock moved backwards');
-    else if (appendRun({seq: meta.high + 1, start: meta.open, end: now})) meta.open = null;
+    else if (appendRun({seq: meta.high + 1, start: meta.open, end: now, relative: relative})) meta.open = null;
   }
   saveMeta();
 }
@@ -313,10 +402,13 @@ function getStatus(request) {
   let hi = lastRow();
   request.result({
     input_state: Shelly.getComponentStatus('input:0').state,
-    time_synced: uint(Shelly.getComponentStatus('sys').unixtime),
-    current_start: meta.open, stored_runs: count,
+    time_synced: uint(loggerTime(Shelly.getComponentStatus('sys'))),
+    logger_epoch: loggerTime(Shelly.getComponentStatus('sys')),
+    phone_clock: phoneBase !== null,
+    current_start: !useSystemClock && phoneBase === null ? null : meta.open,
+    pending_start: !useSystemClock && phoneBase === null && meta.open !== null, stored_runs: count,
     oldest_seq: lo === null ? null : lo.seq, newest_seq: hi === null ? null : hi.seq,
-    oldest_timestamp: lo === null ? null : lo.start, newest_timestamp: hi === null ? null : hi.end,
+    oldest_timestamp: lo === null || lo.relative ? null : lo.start, newest_timestamp: hi === null || hi.relative ? null : hi.end,
     history_truncated: meta.truncated, storage_ok: !paused, recovery_warning: meta.warning,
     recording_paused: paused, incomplete_interval: meta.incomplete,
     incomplete_start: meta.orphan, estimated_remaining: remainingCapacity()
@@ -337,7 +429,7 @@ function getLog(request, params) {
   let runs = [];
   for (let i = 0; i < order.length; i++) {
     let block = order[i];
-    if (block.last.seq <= cursor || block.last.end < from || block.first.start > to) continue;
+    if (block.last.seq <= cursor) continue;
     let payload = unpack(Script.storage.getItem('b' + block.id));
     if (payload === null) {
       integrityError('Invalid checksum while reading b' + block.id);
@@ -347,7 +439,11 @@ function getLog(request, params) {
     let rows = payload.split(';');
     for (let j = 0; j < rows.length; j++) {
       let row = decodeRow(rows[j]);
-      if (row.seq <= cursor || row.end < from || row.start > to) continue;
+      if (row.seq <= cursor) continue;
+      if (row.relative) {
+        if (p.from !== undefined || p.to !== undefined) continue;
+        row = {seq: row.seq, duration: row.end - row.start, start: null, end: null};
+      } else if (row.end < from || row.start > to) continue;
       if (runs.length === limit) {
         request.result({runs: runs, next_cursor: runs[runs.length - 1].seq});
         return;
@@ -360,9 +456,11 @@ function getLog(request, params) {
 
 meta = freshMeta();
 boot();
+firstThisBoot = meta.high + 1;
 let bootTime = Shelly.getComponentStatus('sys');
-lastTime = uint(bootTime.unixtime) ? bootTime.unixtime : null;
+lastTime = loggerTime(bootTime);
 lastUptime = bootTime.uptime;
 Shelly.addStatusHandler(onInput);
 Script.addRpcHandler('GetBurnerStatus', getStatus);
 Script.addRpcHandler('GetBurnerLog', getLog);
+Script.addRpcHandler('SyncBurnerClock', syncClock);

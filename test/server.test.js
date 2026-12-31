@@ -42,6 +42,7 @@ test('Bedienoberfläche, Geräte-RPC und offener Lauf über echten Prozessabbruc
   for (const asset of ['/app.js', '/style.css']) assert.equal((await first.get(asset)).status, 200);
   const initial = await first.post('/rpc/Script.GetBurnerStatus', { id: 1 });
   assert.equal(initial.stored_runs, 0);
+  await first.post('/rpc/Script.SyncBurnerClock', {epoch:1800000000});
   await first.post('/sim/input', { state: true });
   const start = (await first.post('/rpc/Script.GetBurnerStatus')).current_start;
   assert.ok(Number.isInteger(start));
@@ -50,7 +51,12 @@ test('Bedienoberfläche, Geräte-RPC und offener Lauf über echten Prozessabbruc
   const second = await launch(directory, t);
   const resumed = await second.post('/rpc/Script.GetBurnerStatus');
   assert.equal(resumed.input_state, true);
-  assert.equal(resumed.current_start, start);
+  assert.equal(resumed.current_start, null);
+  assert.equal(resumed.incomplete_interval, true);
+  await second.post('/sim/input', { state: false });
+  await second.post('/sim/input', { state: true });
+  await second.post('/sim/advance', { seconds: 3600 });
+  await second.post('/rpc/Script.SyncBurnerClock', {epoch:start+3600});
   await second.post('/sim/input', { state: false });
   const frame = await second.post('/rpc', { id: 12, src: 'test', method: 'Script.GetBurnerLog', params: { id: 1 } });
   assert.equal(frame.id, 12);
@@ -59,7 +65,7 @@ test('Bedienoberfläche, Geräte-RPC und offener Lauf über echten Prozessabbruc
   const sim = await (await second.get('/sim/state')).json();
   assert.equal(sim.status.stored_runs, 1);
   assert.equal(sim.runs.length, 1);
-  assert.equal(sim.sys.uptime, 0);
+  assert.equal(sim.sys.uptime, 3600);
   assert.ok(sim.storage.some(row => row.key === 'b0' && row.bytes === Buffer.byteLength(row.value)));
   assert.ok(sim.capacity.estimated_remaining > 0);
   assert.equal(sim.benchmark.length, 4);

@@ -5,6 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { Simulator } from './simulator.js';
 
 const assets = new Map([
+  ["/handy", ["../dist/handy.html", "text/html"]],
+  ["/auswertung", ["handy.html", "text/html"]],
   ['/', ['index.html', 'text/html']],
   ['/device', ['device.html', 'text/html']],
   ['/device.js', ['device.js', 'text/javascript']],
