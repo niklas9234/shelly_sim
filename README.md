@@ -2,7 +2,21 @@
 
 ## Handytest und Inbetriebnahme
 
-**Ohne Shelly** öffne die mitgelieferte `handy.html` in einem Browser mit JavaScript. Im Projekt erzeugt `npm run build` sie in `dist/`. Falls die Dateivorschau des Handys keine Skripte ausführt, verwende die Browseransicht unter `/handy` am laufenden Simulator. Sie enthält eine eigene Kopie des Loggers mit flüchtigem Speicher. **EIN → +10 min → AUS** ergibt 600 Sekunden. Neu laden löscht diesen Test. Für den gemeinsamen Test mit persistentem Speicher öffne nach `npm start` zuerst `/` und danach `/auswertung`. In der Auswertung sendet der Browser die Handyzeit. Die Uhr im Prüfstand zeigt weiterhin die simulierte Systemzeit.
+**Aufteilung** Nur `device/burner_logger.js` läuft auf dem i4 Gen3. Es gibt keine eigene Geräte-Webseite. Der Logger puffert Schaltzeiten im Ringspeicher. `npm run build` kopiert das Script und das separate Handyprogramm nach `dist/`. Die Handydatei enthält weder den Logger noch Schaltbefehle.
+
+**Handytest ohne Gerät** Öffne `handy.html` in einem Browser mit JavaScript. Wähle **Test ohne Gerät → Beispieldaten ansehen**. Zwei zehnminütige Läufe ergeben bei 2 l/h und 1,10 €/l eine Schätzung von 0,67 l und 0,73 €. Mit **Auswertung verwerfen** leeren.
+
+**Gemeinsamer Simulatortest** Mit `npm start` am PC den Prüfstand unter / öffnen. Nur dort Schaltvorgänge erzeugen. Unter /auswertung auf **Vom Simulator abrufen** tippen. Der Debugserver bleibt auf localhost.
+
+**Flüchtige Auswertung** Nur der Shelly speichert Messungen dauerhaft. Bei jedem Abruf lädt die Handyseite den aktuellen Ringspeicher vollständig in Seiten zu 15 Läufen. Das Handy rechnet im Arbeitsspeicher. Verwerfen, Neuladen und Verlassen der Seite (pagehide) leeren die Ansicht. Beim bloßen Wechsel zwischen Apps kann die Seite geöffnet bleiben. Es gibt keine Messdatenbank und keinen Rohdatenimport oder -export. Daten aus früheren App-Versionen werden weder gelesen noch gelöscht.
+
+**Rechenwerte** Liter pro Brennerstunde und Euro pro Liter einstellen und **Rechenwerte speichern** wählen. Nur diese beiden Zahlen speichert die Seite im lokalen Browserspeicher. Sie gelten für alle Läufe der aktuellen Ansicht. Auf jedem Handy einmal separat einstellen. Derselbe Browser und dieselbe Adresse bzw. Datei sind erforderlich. Private Sitzungen, das Löschen von Browserdaten oder Einschränkungen bei lokalen Dateien können die Einstellungen verwerfen. Nach dem Speichern durch Neuladen prüfen. Bei einem Speicherfehler zeigt die Seite eine Meldung an.
+
+**PDF** Nach dem Abruf und Eingabe gültiger Werte **Zusammenfassung als PDF** wählen. Auf Android im Druckdialog „Als PDF speichern“ wählen. Auf dem iPhone die Druckvorschau mit zwei Fingern aufziehen und über Teilen in Dateien sichern. Die selbst gespeicherte PDF bleibt erhalten. Der Bericht enthält die Summe aller abgerufenen vollständigen Läufe, die verwendeten Werte, Zeitbezug und Warnungen. Undatierte Läufe werden gesondert gezählt.
+
+**Zeit und Plausibilität** Jeder Abruf sendet die Handyzeit vor dem Lesen. Die Ansicht zeigt die Rückmeldung und die Loggerzeit. Der Logger prüft Blockprüfsummen, Reihenfolge und Sequenzgrenzen. Das Handy prüft zusätzlich Anzahl, Sequenzfolge, überlappende Intervalle und Veränderungen des Rings während der Übertragung. Fehler verhindern eine neue Zusammenfassung. Nullsekundenläufe, auffällige Uhrzeiten und unvollständige Läufe erscheinen als Hinweise. Eine nie erfasste Schaltflanke oder eine falsch gestellte Handyuhr lassen sich damit nicht zuverlässig erkennen. Die Prüfsumme ist kein Manipulationsschutz.
+
+**Reichweite** In der Simulation hält ein frisch eingerichteter Offline-Logger 810 abgeschlossene Läufe. Bei 24 Starts täglich sind das 33,75 Tage, bei 30 Starts 27 Tage und bei 48 Starts knapp 17 Tage. Für 31 Tage dürfen in diesem Zeitraum insgesamt höchstens 810 Starts abgeschlossen werden. Ausschlaggebend ist die Anzahl der Schaltzyklen. Geräte-Firmware, Speicherlimits und Startfrequenz vor Ort prüfen.
 
 **Rechnung** für einen einstufigen Ölbrenner mit konstantem Durchsatz. Summe der abgeschlossenen Sekunden im ausgelesenen Ringspeicher geteilt durch 3600, multipliziert mit Litern pro Stunde und anschließend mit Euro pro Liter. Beispiel für zehn Minuten bei 2 l/h und 1,10 €/l ergibt gerundet 0,33 l und 0,37 €. Gerechnet wird vor dem Runden. Den tatsächlichen Durchsatz vom Fachbetrieb bestätigen lassen. Vorlaufzeiten, modulierender Betrieb und fehlende Intervalle verfälschen das Ergebnis. Keine geeichte Abrechnung oder dauerhafte Archivierung.
 
@@ -10,16 +24,18 @@
 
 1. Typenschild i4 Gen3 AC prüfen. Versorgung und Eignung des Brennersignals samt Potentialen durch eine Elektrofachkraft prüfen und anschließen lassen. Keine improvisierte 230-V-Testschaltung. Ohne Versorgung gibt es kein Geräte-WLAN.
 2. Firmwareversion notieren. Geschützten Access Point und Geräteanmeldung einrichten. Ersten Eingang als Schalter konfigurieren. Zuerst nur `burner_logger.js` als Script **1** starten. Bei Fehlern zu Script.storage oder Script.addRpcHandler die Firmwareunterstützung klären. Die Beispiele unter device/examples werden nicht benötigt.
-3. Für die direkte Anzeige zusätzlich `anzeige.js` als Script **2** starten. Beide auf Autostart stellen. Die Anzeige benötigt HTTPServer.registerEndpoint. Bei abweichenden IDs die 1 in der RPC-Anfrage in public/handy.html vor dem Build anpassen und die 2 in der URL ändern.
-4. Handy mit dem Geräte-WLAN verbinden, auch wenn es kein Internet bietet. Dann [QR-Code](handy-qr.png) scannen oder http://192.168.33.1/script/2/heizung öffnen und als Lesezeichen speichern. Die Adresse setzt den üblichen AP-Standard voraus. Im Heimnetz die tatsächliche IP verwenden. Der QR enthält nur die URL. Ein WLAN-QR wäre separat und würde das WLAN-Passwort preisgeben.
-5. Mit einem zweiten Browser ohne Anmeldung prüfen, ob der direkte Abruf von /rpc/Script.GetBurnerLog?id=1 verweigert wird. Auch die Synchronisation muss geschützt sein. Bei ungeschütztem Zugriff das Netz isoliert halten. HTTP ist unverschlüsselt. Keine individuellen Schlüssel implementiert. Geräteadministrator-Zugang nicht als Leseschlüssel verteilen.
+3. Nur Script 1 auf Autostart stellen. Eine alte Anzeige aus Script 2 deaktivieren, falls installiert. Der bisherige QR-Code zur Anzeige entfällt.
+4. Handy mit dem geschützten Geräte-WLAN verbinden. Lokale Handydatei öffnen, **Vom Shelly abrufen** wählen, lokale IPv4-Adresse und Gerätepasswort eingeben und erneut abrufen. Der direkte Zugriff über ws://IP/rpc ist ein Prototyp. Er benötigt Web Crypto, WebSockets und die Freigabe für lokale Netzwerkzugriffe. iOS-Dateivorschau, Android-Dateimanager oder Browser können diese Funktionen blockieren. HTTPS-Seiten dürfen typischerweise kein unverschlüsseltes ws:// öffnen. Beide Plattformen und die Firmware sind noch am Gerät zu testen.
+5. Der Client fragt Shelly.GetDeviceInfo ab und setzt aktivierte Geräteauthentifizierung voraus. Danach verwendet er ausschließlich Script.SyncBurnerClock, Script.GetBurnerStatus und Script.GetBurnerLog. Die Zeitübertragung ist ein Schreibzugriff auf den Zeitbezug des Loggers. Das Gerätepasswort wird von der Anwendung nicht gespeichert. Digest verschlüsselt den Datenverkehr nicht. Keine Portfreigaben, ungenutzte Dienste wie Cloud und MQTT deaktivieren, getrenntes vertrauenswürdiges Netz verwenden.
+
+   **Sicherheitsgrenze** Diese Auswahl im Client sperrt keine anderen Firmware-Methoden. Vor dem Einsatz testen, dass alle drei Script-Methoden ohne Anmeldung verweigert werden. Die Geräteanmeldung gewährt administrative Rechte. Nur der Eigentümer sollte direkt abrufen. Für strikte Zugriffsbeschränkung ist zusätzlich eine auf Methoden beschränkte Vermittlung mit Netztrennung oder eine entsprechende Firmware-Funktion erforderlich. Keine individuellen Leseschlüssel implementiert.
 6. Im Stillstand Uhr prüfen, dann einen vollständigen echten Zyklus mit unabhängiger Zeitmessung vergleichen. Anzeige neu laden, Script neu starten und gespeicherten Lauf prüfen. Erst danach Dauerbetrieb bewerten.
 
-**Offline-Zeit** Beim Öffnen, erneuten Sichtbarwerden und manuellen Auslesen sendet die Geräteseite Unixsekunden an `Script.SyncBurnerClock`. WLAN allein genügt nicht. Der Logger ignoriert standardmäßig auch eine numerische Gerätezeit. Er verwendet Handyzeit plus verstrichene Uptime und verändert die Systemuhr nicht. Die Handyuhr muss korrekt sein. Eine falsche Uhr kann Messungen falsch datieren.
+**Offline-Zeit** Beim ausdrücklich gestarteten Abruf sendet das Handy Unixsekunden an `Script.SyncBurnerClock`. WLAN allein genügt nicht. Der Logger ignoriert standardmäßig auch eine numerische Gerätezeit. Er verwendet Handyzeit plus verstrichene Uptime und verändert die Systemuhr nicht. Die Handyuhr muss korrekt sein. Eine falsche Uhr kann Messungen falsch datieren.
 
 Ohne Handy speichert der Logger zunächst die Betriebssekunden beider Flanken. Der erste Abgleich datiert abgeschlossene und gerade laufende Messungen seit dem Scriptstart rückwirkend. Spätere Korrekturen erfolgen nur im Stillstand und ändern keine datierten Läufe. Überschneidungen mit der bekannten Historie werden abgewiesen. Bei `accepted:false` nach Laufende erneut auslesen und die Handyuhr prüfen.
 
-Nach jedem Script- oder Gerätestart beginnt ein neuer Zeitabschnitt. Ältere undatierte Läufe behalten ihre Dauer und zählen zur Schätzung. Die API liefert für sie `start:null`, `end:null` und `duration` in Sekunden. Zeitfilter lassen sie aus. Intern markiert ein viertes CSV-Feld `u` die relativen Werte, jeweils um 100000000000 erhöht, damit die Umrechnung im selben Speicherblock Platz hat. Bei unterbrochener Umrechnung bleiben noch nicht aktualisierte Blöcke undatiert. Die optionale Einstellung `useSystemClock = true` ist für separat synchronisierte Anlagen mit dem bisherigen Zeitverhalten vorgesehen.
+Nach jedem Script- oder Gerätestart beginnt ein neuer Zeitabschnitt. Ältere undatierte Läufe behalten ihre Dauer und zählen zur Schätzung. Die API liefert für sie `start:null`, `end:null` und `duration` in Sekunden. Zeitfilter lassen sie aus. Das Kompaktformat unterscheidet relative und absolute Zeiten über das höchste Bit des Startwerts. Bei unterbrochener Umrechnung bleiben noch nicht aktualisierte Blöcke undatiert. Die optionale Einstellung `useSystemClock = true` ist für separat synchronisierte Anlagen mit dem bisherigen Zeitverhalten vorgesehen.
 
 ## Beispiele
 
@@ -27,7 +43,7 @@ Nach jedem Script- oder Gerätestart beginnt ein neuer Zeitabschnitt. Ältere un
 Mit Node.js ab Version 20 kannst du im Projektverzeichnis eine einzelne JavaScript-Datei auf dem virtuellen Shelly starten. Das erste Beispiel besteht aus einer Zeile: `console.log("Hallo Shelly!");`.
 
 ```sh
-npm start -- device/examples/01_hello.js
+npm start -- test-support/examples/01_hello.js
 ```
 
 Im Terminal erscheint `[SCRIPT] Hallo Shelly!`. Öffne `http://localhost:8080`, um dieselbe Ausgabe in der Script-Console zu sehen. Dort kannst du den Eingang schalten, die virtuelle Uhr vorspulen und das geladene Script neu starten. Die Ansicht zeigt die letzten 200 Console-Meldungen mit ihrer Stufe (log, warn oder error).
@@ -36,8 +52,8 @@ Im Terminal erscheint `[SCRIPT] Hallo Shelly!`. Öffne `http://localhost:8080`, 
 
 | Nächster Versuch | Startbefehl | Was du beobachten kannst |
 | --- | --- | --- |
-| Gerätestatus lesen | `npm start -- device/examples/02_device_status.js` | Eingang und Systemzeit erscheinen beim Start. Schalte EIN und starte das Script im Browser neu, um den neuen Wert zu lesen. |
-| Änderungen beobachten | `npm start -- device/examples/03_input_watch.js` | Klicke abwechselnd auf EIN und AUS. Jede Flanke erzeugt eine Ausgabe. |
+| Gerätestatus lesen | `npm start -- test-support/examples/02_device_status.js` | Eingang und Systemzeit erscheinen beim Start. Schalte EIN und starte das Script im Browser neu, um den neuen Wert zu lesen. |
+| Änderungen beobachten | `npm start -- test-support/examples/03_input_watch.js` | Klicke abwechselnd auf EIN und AUS. Jede Flanke erzeugt eine Ausgabe. |
 
 Alle Scripts erhalten dieselben simulierten Globals `Shelly`, `Script`, `Timer` und `console`. Eingang und Uhr gehören zum virtuellen Gerät. Der persistente Script-Speicher gehört zur jeweiligen Scriptdatei. Eigene Scripts bekommen unter `.sim/scripts/` je Dateipfad einen eigenen Speicher.
 
@@ -62,7 +78,7 @@ Der Server meldet `Simulator running at http://localhost:8080`. Diese Adresse im
 1. In einer frischen Simulation **Brenner EIN** drücken. Der Lauf ist aktiv, sein Datum noch unbekannt.
 2. **+10 min**, dann **Brenner AUS** drücken. Die Tabelle enthält jetzt den ersten Lauf mit 600 Sekunden Dauer. Unter **Zeit manuell einstellen** lassen sich Sekunden frei vorspulen oder Datum und Uhrzeit setzen.
 3. **Shelly neu starten** drücken. Die Uptime beginnt bei null, der Lauf bleibt in der Tabelle. Dasselbe lässt sich mit einem Prozessneustart prüfen: Server mit Strg+C beenden und aus demselben Verzeichnis erneut `npm start` ausführen.
-4. Vor einem Neustart die Auswertung öffnen, um gespeicherte Läufe zu datieren. Ein Neustart mitten im Lauf markiert ihn als unvollständig, weil die Kontinuität unbekannt ist.
+4. Vor einem Neustart in der Auswertung die Daten abrufen, um gespeicherte Läufe zu datieren. Ein Neustart mitten im Lauf markiert ihn als unvollständig, weil die Kontinuität unbekannt ist.
 
 ## Messdaten per HTTP lesen
 
@@ -84,7 +100,7 @@ Nach dem ersten zehnminütigen Beispiel ohne Handyabgleich liefert der zweite Au
 
 `from` und `to` sind optionale UTC-Unixsekunden. Ein Lauf wird geliefert, wenn `end >= from` und `start <= to`. Die Antwort enthält das **ganze** Intervall. Beispielsweise liefert ein Fenster mitten in dem zehnminütigen Lauf trotzdem beide gemessenen Flanken. `cursor` ist die letzte bereits gelesene Sequenz, die nächste Seite beginnt danach. `limit` hat den Standardwert 50 und ein Maximum von 100. Solange `next_cursor` einen Wert enthält, diesen als neuen `cursor` mit denselben Zeitfiltern senden.
 
-`GetBurnerStatus` meldet Eingang, Uhrensynchronisation, offenen Start sowie Umfang und Zustand der gespeicherten Historie. `oldest_seq` und `newest_seq` nennen die Grenzen der lesbaren Daten. Vor einem Export auch `history_truncated`, `storage_ok` und `recovery_warning` auswerten. Während der Abfrage kann die Blockrotation weitere alte Intervalle entfernen.
+`GetBurnerStatus` meldet Eingang, Uhrensynchronisation, offenen Start sowie Umfang und Zustand der gespeicherten Historie. `oldest_seq` und `newest_seq` nennen die Grenzen der lesbaren Daten. Beim Abruf auch `history_truncated`, `storage_ok` und `recovery_warning` auswerten. Während der Abfrage kann die Blockrotation weitere alte Intervalle entfernen.
 
 Als zweite Aufrufform versteht der Simulator einen Shelly-RPC-Frame. Die äußere `id` ordnet die Antwort ihrer Anfrage zu. Die `id` in `params` bezeichnet den Script-Slot.
 
@@ -98,9 +114,9 @@ curl -sS -X POST http://localhost:8080/rpc \
 
 `Script.storage` stellt `getItem`, `setItem`, `removeItem`, `clear`, `key(index)` und `length` bereit. Fehlende Schlüssel liefern `null`. Pro Script sind maximal **12 Schlüssel** erlaubt. Ein Schlüssel darf bis zu **16 UTF-8-Byte**, ein Stringwert bis zu **1.024 UTF-8-Byte** belegen. Ein Umlaut belegt entsprechend mehr als ein Byte. Jeder geänderte Wert wird sofort über eine temporäre Datei und atomare Umbenennung in `.sim/script-storage.json` gespeichert. Jedes Datenverzeichnis gehört genau einer laufenden Instanz. `.sim/hardware.json` merkt sich den simulierten Eingang, die virtuelle Uhr und den Synchronisationsstatus für den nächsten Prozessstart.
 
-Zwei Schlüssel sind für die Metadaten `metaA` und `metaB` reserviert. Der Logger prüft beide und bevorzugt die gültige Kopie mit der höchsten Revision. Jedes Metadatenupdate erhöht die Revision und schreibt beide Kopien. Beim Abschluss steht der neue Datensatz vor den Metadaten auf dem Speicher. Trifft der Neustart dieses Zwischenstadium, gleicht der Logger das letzte abgeschlossene Intervall mit dem zuvor offenen Start ab. Die übrigen zehn Schlüssel `b0` bis `b9` bilden den Ringspeicher. Ein Block enthält mehrere ASCII-Datensätze der Form `seq,start,end`, getrennt durch Semikola. Vor dem Inhalt steht seine dezimale Adler-32-Prüfsumme, gefolgt von `|`. Beim Start prüft der Logger die Blöcke und gleicht sie mit den Metadaten ab. Sequenzgrenzen, Intervallreihenfolge und Zeitstempel helfen, auch inhaltlich unplausible Daten zu erkennen. Über den jüngsten offenen Start geben nur die Metadaten Auskunft.
+Zwei Schlüssel sind für die Metadaten `metaA` und `metaB` reserviert. Der Logger prüft beide und bevorzugt die gültige Kopie mit der höchsten Revision. Jedes Metadatenupdate erhöht die Revision und schreibt beide Kopien. Beim Abschluss steht der neue Datensatz vor den Metadaten auf dem Speicher. Trifft der Neustart dieses Zwischenstadium, gleicht der Logger das letzte abgeschlossene Intervall mit dem zuvor offenen Start ab. Die übrigen zehn Schlüssel `b0` bis `b9` bilden den Ringspeicher. Neue Offline-Blöcke beginnen mit @, erster Sequenz und Doppelpunkt. Jeder Lauf belegt elf ASCII-Zeichen mit sechs Bit je Zeichen, sechs für Start und Zeitart und fünf für die Dauer. Sequenzen ergeben sich aus der Position. Alte CSV-Blöcke bleiben lesbar und können die Kapazität während der Umstellung vermindern. Vor dem Inhalt steht seine dezimale Adler-32-Prüfsumme, gefolgt von `|`. Beim Start prüft der Logger die Blöcke und gleicht sie mit den Metadaten ab. Sequenzgrenzen, Intervallreihenfolge und Zeitstempel helfen, auch inhaltlich unplausible Daten zu erkennen. Über den jüngsten offenen Start geben nur die Metadaten Auskunft.
 
-Passt das nächste Intervall nicht in den aktuellen Block, beginnt der Logger den nächsten. Sobald er dabei den ältesten belegten Block ersetzt, rückt `oldest_seq` vor und `history_truncated` macht den Datenverlust sichtbar. Unter **Speicherdiagnose** stehen die tatsächlichen Schlüssel, Rohwerte, Belegungen und die geschätzte Kapazität bis zur nächsten Rotation.
+Pro Block passen 90 Läufe in das simulierte Limit. Neun Blöcke ergeben das sichtbare Fenster von 810 Läufen. Der zehnte dient als Schreibpuffer. Ab Lauf 811 fällt mit jedem neuen Lauf der älteste aus der Abfrage. Physisch wird erst ein ganzer nicht mehr benötigter Block überschrieben. Das vermeidet einen zusätzlichen Schreibvorgang pro Lauf. Der optionale Systemzeitmodus verwendet weiter die bisherige CSV-Blockrotation.
 
 `npm run benchmark` vergleicht dieselben synthetischen Intervalle in vier Formaten, jeweils einschließlich Prüfsumme. Die Reihe beginnt mit Sequenz 42, zehnstelligen Unixsekunden und wechselnden Lauf- und Pausenzeiten.
 
@@ -129,7 +145,7 @@ Die Bedienelemente der Weboberfläche verwenden die lokalen Debug-Routen in der 
 | `POST /sim/crash` | `{"after":1}` | Script nach dem nächsten erfolgreichen Storage-Schreibvorgang unterbrechen |
 | `POST /sim/clear` | `{}` | Gesamten Script-Speicher löschen und den Logger neu initialisieren |
 
-**Zeitverlust testen.** Einen Lauf ohne Handy abschließen und neu starten. Einen zweiten Lauf abschließen und /auswertung öffnen. Nur der zweite Lauf erhält ein Datum, beide Dauern zählen.
+**Zeitverlust testen.** Einen Lauf ohne Handy abschließen und neu starten. Einen zweiten Lauf abschließen und in /auswertung die Daten abrufen. Nur der zweite Lauf erhält ein Datum, beide Dauern zählen.
 
 **Rückwärtskorrektur testen.** Nach einem datierten Lauf Script.SyncBurnerClock mit einem Zeitpunkt vor dessen Ende aufrufen. Der Logger antwortet mit accepted:false.
 

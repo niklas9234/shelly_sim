@@ -212,3 +212,18 @@ test('cutting power immediately after replacing oldest block recovers both true 
   cycle(runtime, 3);
   assert.equal(status(runtime).newest_seq, edges + 1);
 });
+
+for (const fault of ['checksum','missing']) {
+  test('compact offline log detects '+fault+' before reporting healthy storage', t=>{
+    const {runtime,storage}=device(t,true);
+    for(let i=0;i<185;i++)cycle(runtime,10);
+    const raw=storage.getItem('b1');
+    assert.match(raw,/\|@91:/);
+    if(fault==='missing')storage.removeItem('b1');
+    else storage.setItem('b1',raw.slice(0,-1)+'!');
+    runtime.restart();
+    assert.equal(status(runtime).storage_ok,false);
+    assert.equal(status(runtime).recording_paused,true);
+    assert.match(status(runtime).recovery_warning,/checksum|Gap/i);
+  });
+}

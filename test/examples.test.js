@@ -8,7 +8,7 @@ import { Simulator } from '../src/simulator.js';
 test('examples start, read the device and observe edges without registering RPC', t => {
   const dir = mkdtempSync(join(tmpdir(), 'shelly-examples-'));
   t.after(() => rmSync(dir, {recursive:true, force:true}));
-  const load = name => new Simulator(dir, 'device/examples/' + name + '.js');
+  const load = name => new Simulator(dir, 'test-support/examples/' + name + '.js');
   const hello = load('01_hello');
   assert.deepEqual(hello.state().console, [{level:'log', message:'Hallo Shelly!'}]);
   hello.control('restart', {});

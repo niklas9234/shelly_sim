@@ -111,23 +111,74 @@ function decodeRow(s) {
   return row;
 }
 
+// 90 fixed-width records per block. One spare block allows a sliding
+// 810-record view without rewriting the oldest block on every falling edge.
+let alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+let windowSize = 810;
+
+function digits(n, width) {
+  let text = '';
+  for (let i = 0; i < width; i++) {
+    text = alphabet.slice(n % 64, n % 64 + 1) + text;
+    n = Math.floor(n / 64);
+  }
+  return text;
+}
+
+function numberAt(s, offset, width) {
+  let n = 0;
+  for (let i = offset; i < offset + width; i++) {
+    let v = alphabet.indexOf(s.slice(i, i + 1));
+    if (v < 0) return -1;
+    n = n * 64 + v;
+  }
+  return n;
+}
+
+function compact(row) {
+  return digits(row.start + (row.relative ? 34359738368 : 0), 6) + digits(row.end - row.start, 5);
+}
+
+// Keep compact blocks as strings and decode only the requested row.
+function records(payload) {
+  if (payload.slice(0, 1) !== '@') return payload.split(';');
+  let colon = payload.indexOf(':');
+  let seq = decimal(payload.slice(1, colon));
+  let n = (payload.length - colon - 1) / 11;
+  if (colon < 2 || seq < 1 || !uint(n) || n < 1 || n > 90) return [''];
+  return {data: payload, offset: colon + 1, seq: seq, length: n};
+}
+
+function rowAt(rows, index) {
+  if (rows.data === undefined) return decodeRow(rows[index]);
+  let pos = rows.offset + index * 11;
+  let start = numberAt(rows.data, pos, 6);
+  let elapsed = numberAt(rows.data, pos + 6, 5);
+  if (start < 0 || elapsed < 0) return null;
+  let relative = start >= 34359738368;
+  if (relative) start -= 34359738368;
+  return {seq: rows.seq + index, start: start, end: start + elapsed, relative: relative};
+}
+
 function inspectBlock(id, raw) {
   let payload = unpack(raw);
   if (payload === null) return null;
-  let rows = payload.split(';');
-  let first = decodeRow(rows[0]);
+  let rows = records(payload);
+  let first = rowAt(rows, 0);
   if (first === null) return null;
   let prev = first;
+  let datedStart = first.relative ? null : first.start;
   let end = first.relative ? 0 : first.end;
   let gap = false;
   for (let i = 1; i < rows.length; i++) {
-    let row = decodeRow(rows[i]);
+    let row = rowAt(rows, i);
     if (row === null || row.seq <= prev.seq || (!row.relative && row.start < end)) return null;
+    if (!row.relative && datedStart === null) datedStart = row.start;
     if (!row.relative) end = row.end;
     if (row.seq !== prev.seq + 1) gap = true;
     prev = row;
   }
-  return {datedEnd: end, id: id, first: first, last: prev, count: rows.length, bytes: raw.length, gap: gap};
+  return {datedStart: datedStart, datedEnd: end, id: id, first: first, last: prev, count: rows.length, bytes: raw.length, gap: gap};
 }
 
 function integrityError(message) {
@@ -159,7 +210,7 @@ function readBlocks() {
     if (current.first.seq === 1 && current.id !== 0) integrityError('First sequence outside b0');
     if (order.length > 0) {
       let prev = order[order.length - 1];
-      if (current.first.seq <= prev.last.seq || (!current.first.relative && current.first.start < latestEnd)) {
+      if (current.first.seq <= prev.last.seq || (current.datedStart !== null && current.datedStart < latestEnd)) {
         integrityError('Conflicting sequence or times in b' + current.id);
         continue;
       }
@@ -176,7 +227,22 @@ function readBlocks() {
 }
 
 function firstRow() {
-  return order.length === 0 ? null : order[0].first;
+  if (count === 0) return null;
+  let skip = count - windowSize;
+  for (let i = 0; i < order.length; i++) {
+    let block = order[i];
+    if (skip <= 0) return block.first;
+    if (skip < block.count) {
+      let payload = unpack(Script.storage.getItem('b' + block.id));
+      if (payload === null) {
+        integrityError('Invalid oldest block');
+        return null;
+      }
+      return rowAt(records(payload), skip);
+    }
+    skip -= block.count;
+  }
+  return null;
 }
 
 function lastRow() {
@@ -243,10 +309,11 @@ function formatRow(row) {
 }
 
 function appendRun(row) {
-  let text = formatRow(row);
+  let small = !useSystemClock && row.start < 34359738368 && row.end - row.start < 1073741824;
+  let text = small ? compact(row) : formatRow(row);
   let id = 0;
   let current = order.length === 0 ? null : order[order.length - 1];
-  let encoded = pack(text);
+  let encoded = pack(small ? '@' + row.seq + ':' + text : text);
   let extend = false;
   if (current !== null) {
     id = current.id;
@@ -255,8 +322,8 @@ function appendRun(row) {
       integrityError('Invalid checksum while appending to b' + id);
       return false;
     }
-    let candidate = pack(payload + ';' + text);
-    if (candidate.length <= 1024) {
+    let candidate = pack(payload + (small ? '' : ';') + text);
+    if (small === (payload.slice(0, 1) === '@') && current.count < 90 && candidate.length <= 1024) {
       encoded = candidate;
       extend = true;
     } else {
@@ -280,7 +347,8 @@ function appendRun(row) {
     order.push(block);
   }
   count++;
-  meta.first = order[0].first.seq;
+  meta.first = Math.max(order[0].first.seq, row.seq - windowSize + 1);
+  if (meta.first > 1) meta.truncated = true;
   if (!row.relative) latestEnd = row.end;
   else if (firstPending === null) firstPending = row.start;
   meta.high = row.seq;
@@ -307,14 +375,19 @@ function dateRuns(base) {
       integrityError('Invalid checksum while dating runs');
       return false;
     }
-    let rows = payload.split(';');
+    let rows = records(payload);
+    let small = rows.data !== undefined;
+    let data = small ? '@' + block.first.seq + ':' : '';
     for (let j = 0; j < rows.length; j++) {
-      let row = decodeRow(rows[j]);
+      let row = rowAt(rows, j);
+      if (row === null) return false;
       if (row.seq >= firstThisBoot && row.relative) {
-        rows[j] = formatRow({seq: row.seq, start: row.start + base, end: row.end + base});
+        row = {seq: row.seq, start: row.start + base, end: row.end + base};
       }
+      if (small) data += compact(row);
+      else rows[j] = formatRow(row);
     }
-    let raw = pack(rows.join(';'));
+    let raw = pack(small ? data : rows.join(';'));
     let updated = inspectBlock(block.id, raw);
     if (updated === null || raw.length > 1024) return false;
     Script.storage.setItem(key, raw);
@@ -389,6 +462,7 @@ function onInput(event) {
 
 function remainingCapacity() {
   if (paused) return 0;
+  if (!useSystemClock) return Math.max(0, windowSize - count);
   let width = 26; // typical row: 3 sequence digits and two ten-digit Unix times
   let hi = lastRow();
   if (hi !== null) width = formatRow({seq: meta.high + 1, start: hi.end, end: hi.end}).length;
@@ -406,7 +480,7 @@ function getStatus(request) {
     logger_epoch: loggerTime(Shelly.getComponentStatus('sys')),
     phone_clock: phoneBase !== null,
     current_start: !useSystemClock && phoneBase === null ? null : meta.open,
-    pending_start: !useSystemClock && phoneBase === null && meta.open !== null, stored_runs: count,
+    pending_start: !useSystemClock && phoneBase === null && meta.open !== null, stored_runs: Math.min(count, windowSize),
     oldest_seq: lo === null ? null : lo.seq, newest_seq: hi === null ? null : hi.seq,
     oldest_timestamp: lo === null || lo.relative ? null : lo.start, newest_timestamp: hi === null || hi.relative ? null : hi.end,
     history_truncated: meta.truncated, storage_ok: !paused, recovery_warning: meta.warning,
@@ -426,6 +500,7 @@ function getLog(request, params) {
     request.error(-32602, 'Expected nonnegative integer bounds and limit 1..100');
     return;
   }
+  cursor = Math.max(cursor, meta.first - 1);
   let runs = [];
   for (let i = 0; i < order.length; i++) {
     let block = order[i];
@@ -436,9 +511,10 @@ function getLog(request, params) {
       request.error(-32603, meta.warning);
       return;
     }
-    let rows = payload.split(';');
-    for (let j = 0; j < rows.length; j++) {
-      let row = decodeRow(rows[j]);
+    let rows = records(payload);
+    let begin = Math.max(0, cursor + 1 - block.first.seq);
+    for (let j = block.gap ? 0 : begin; j < rows.length; j++) {
+      let row = rowAt(rows, j);
       if (row.seq <= cursor) continue;
       if (row.relative) {
         if (p.from !== undefined || p.to !== undefined) continue;
@@ -448,7 +524,8 @@ function getLog(request, params) {
         request.result({runs: runs, next_cursor: runs[runs.length - 1].seq});
         return;
       }
-      runs.push(row);
+      runs.push({seq: row.seq, start: row.start, end: row.end});
+      if (row.start === null) runs[runs.length - 1].duration = row.duration;
     }
   }
   request.result({runs: runs, next_cursor: null});
