@@ -208,14 +208,36 @@ test('older boots retain durations without invented dates, including across bloc
 
 test('interrupted dating retains every duration without redating a previous boot', t => {
   const {runtime:r} = device(t, true);
-  for (let i=0; i<60; i++) cycle(r, 7);
+  for (let i=0; i<110; i++) cycle(r, 7);
   r.crashAfter(1);
-  assert.throws(() => phone(r, epoch+420));
+  assert.throws(() => phone(r, epoch+770));
   r.restart();
   assert.equal(phone(r, epoch+900), true);
-  const rows = log(r, {limit:100}).runs;
-  assert.equal(rows.length, 60);
+  const rows = [...log(r, {limit:100}).runs, ...log(r, {cursor:100}).runs];
+  assert.equal(rows.length, 110);
   assert.equal(rows[0].start, epoch);
   assert.equal(rows.at(-1).start, null);
   assert.ok(rows.every(row => (row.duration ?? (row.end-row.start)) === 7));
+});
+
+test('offline ring retains 810 complete runs and slides by one across physical rotations',t=>{
+  const {runtime:r,storage}=device(t,true);
+  for(let i=1;i<=925;i++){
+    cycle(r,600);
+    r.advance(3000);
+    if(i>=810){
+      const s=status(r);
+      assert.equal(s.oldest_seq,i-809);
+      assert.equal(s.stored_runs,810);
+      assert.equal(s.estimated_remaining,0);
+      assert.equal(log(r,{limit:1}).runs[0].seq,i-809);
+    }
+  }
+  assert.equal(storage.length,12);
+  assert.equal(phone(r,epoch+925*3600),true);
+  r.restart();
+  assert.equal(status(r).storage_ok,true);
+  assert.equal(status(r).oldest_timestamp,epoch+115*3600);
+  assert.equal(log(r,{limit:1}).runs[0].seq,116);
+  assert.equal(log(r,{cursor:924}).runs[0].end,epoch+924*3600+600);
 });
