@@ -5,6 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { Simulator } from './simulator.js';
 
 const assets = new Map([
+  ["/script/2/heizung", ["../dist/heizung.html", "text/html"]],
+  ["/script/2/heizungjs", ["../dist/heizungjs.js", "application/javascript"]],
   ["/handy", ["handy.html", "text/html"]],
   ["/auswertung", ["handy.html", "text/html"]],
   ['/', ['index.html', 'text/html']],
@@ -64,6 +66,7 @@ export function createServer(simulator) {
         const [file, type] = assets.get(assetPath);
         const body = await readFile(new URL('../public/' + file, import.meta.url));
         res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+        if (path === '/script/2/heizung') return res.end(body.toString().replace('<html ', '<html data-simulator="true" '));
         return res.end(body);
       }
       if (path === '/sim/device' && req.method === 'GET') return json(res, 200, simulator.deviceState());

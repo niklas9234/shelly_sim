@@ -13,6 +13,10 @@
     "check": "node scripts/check-device.js",
     "benchmark": "node scripts/benchmark.js",
     "build": "node scripts/build-phone.js",
-    "prestart": "npm run build"
+    "prestart": "npm run build",
+    "pretest": "npm run build"
+  },
+  "devDependencies": {
+    "terser": "5.44.1"
   }
 }

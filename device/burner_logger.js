@@ -111,10 +111,11 @@ function decodeRow(s) {
   return row;
 }
 
-// 90 fixed-width records per block. One spare block allows a sliding
-// 810-record view without rewriting the oldest block on every falling edge.
+// Four compact blocks plus one spare for sliding eviction.
 let alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
-let windowSize = 810;
+let windowSize = useSystemClock ? 810 : 200;
+let blockCount = useSystemClock ? 10 : 5;
+let blockRows = 50;
 
 function digits(n, width) {
   let text = '';
@@ -189,7 +190,7 @@ function integrityError(message) {
 
 function readBlocks() {
   let byAge = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < blockCount; i++) {
     let raw = Script.storage.getItem('b' + i);
     blocks.push(null);
     if (raw === null) continue;
@@ -214,7 +215,7 @@ function readBlocks() {
         integrityError('Conflicting sequence or times in b' + current.id);
         continue;
       }
-      if (current.id !== (prev.id + 1) % 10 || current.first.seq !== prev.last.seq + 1) {
+      if (current.id !== (prev.id + 1) % blockCount || current.first.seq !== prev.last.seq + 1) {
         integrityError('Gap in block order or sequence before b' + current.id);
       }
     }
@@ -257,6 +258,19 @@ function loseRun(message) {
 }
 
 function boot() {
+  // A larger legacy ring uses different rotation boundaries. Never overwrite it.
+  if (!useSystemClock) {
+    for (let i = 0; i < 10; i++) {
+      let raw = Script.storage.getItem('b' + i);
+      if (raw === null) continue;
+      let payload = unpack(raw);
+      if (i >= blockCount || (payload !== null &&
+          (payload.slice(0, 1) !== '@' || records(payload).length > blockRows))) {
+        integrityError('Legacy ring detected. Use a fresh script slot.');
+        return;
+      }
+    }
+  }
   let a = Script.storage.getItem('metaA');
   let b = Script.storage.getItem('metaB');
   let ma = readMeta(a);
@@ -323,11 +337,11 @@ function appendRun(row) {
       return false;
     }
     let candidate = pack(payload + (small ? '' : ';') + text);
-    if (small === (payload.slice(0, 1) === '@') && current.count < 90 && candidate.length <= 1024) {
+    if (small === (payload.slice(0, 1) === '@') && current.count < blockRows && candidate.length <= 1024) {
       encoded = candidate;
       extend = true;
     } else {
-      id = (id + 1) % 10;
+      id = (id + 1) % blockCount;
     }
   }
   // Data first. Boot reconciles a committed row against the former open start.
