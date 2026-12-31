@@ -167,16 +167,18 @@ function inspectBlock(id, raw) {
   let first = rowAt(rows, 0);
   if (first === null) return null;
   let prev = first;
+  let datedStart = first.relative ? null : first.start;
   let end = first.relative ? 0 : first.end;
   let gap = false;
   for (let i = 1; i < rows.length; i++) {
     let row = rowAt(rows, i);
     if (row === null || row.seq <= prev.seq || (!row.relative && row.start < end)) return null;
+    if (!row.relative && datedStart === null) datedStart = row.start;
     if (!row.relative) end = row.end;
     if (row.seq !== prev.seq + 1) gap = true;
     prev = row;
   }
-  return {datedEnd: end, id: id, first: first, last: prev, count: rows.length, bytes: raw.length, gap: gap};
+  return {datedStart: datedStart, datedEnd: end, id: id, first: first, last: prev, count: rows.length, bytes: raw.length, gap: gap};
 }
 
 function integrityError(message) {
@@ -208,7 +210,7 @@ function readBlocks() {
     if (current.first.seq === 1 && current.id !== 0) integrityError('First sequence outside b0');
     if (order.length > 0) {
       let prev = order[order.length - 1];
-      if (current.first.seq <= prev.last.seq || (!current.first.relative && current.first.start < latestEnd)) {
+      if (current.first.seq <= prev.last.seq || (current.datedStart !== null && current.datedStart < latestEnd)) {
         integrityError('Conflicting sequence or times in b' + current.id);
         continue;
       }

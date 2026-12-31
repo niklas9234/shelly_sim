@@ -8,11 +8,23 @@ header{background:#103d37;color:white}h1{font-size:36px;margin:8px 0}h2{font-siz
 small{font-size:13px}b{color:#bbf392}button,input{font:inherit;border:0;border-radius:12px;padding:12px;width:100%;background:#edf3f0;color:inherit}
 button{background:#b8ee88;font-weight:650;cursor:pointer;color:#143932}button:disabled{opacity:.5}
 div{display:flex;gap:10px}label{flex:1;font-size:14px}p{margin:8px 0}#warn{color:#972d0a}article{padding:10px 0;border-top:1px solid #ddd;font-size:14px}strong{float:right}
+#audit,#saved{display:block;white-space:pre-line}
+#report{display:none}
+@media print{
+ @page{size:A4;margin:20mm}
+ body{max-width:none;padding:0;background:white;color:#143932}
+ body>*{display:none!important}
+ #report{display:block!important;padding:0;margin:0}
+ #report h1{font-size:30px;border-bottom:3px solid #143932;padding-bottom:12px}
+ #report h2{margin-top:24px}
+ #report p{white-space:pre-line;overflow-wrap:anywhere}
+ #result{font-size:24px;font-weight:bold}
+}
 </style>
 <small>HEIZUNG　 /　 MOMENTAUFNAHME</small>
 <header><b id="name">Noch keine Daten</b><h1 id="total">–</h1>Laufzeit im Shelly-Speicher
 <p id="stamp"></p></header>
-<p id="warn" role="alert"></p>
+<small id="audit"></small><p id="warn" role="alert"></p>
 <button id="read">Vom Shelly abrufen</button>
 <details id="settings"><summary>Verbindung und Zeitabgleich</summary>
 <label>Lokale IPv4-Adresse<input id="ip" value="192.168.33.1"></label>
@@ -21,7 +33,24 @@ div{display:flex;gap:10px}label{flex:1;font-size:14px}p{margin:8px 0}#warn{color
 <section><h2>Heizöl · Schätzung</h2><div>
 <label>Liter pro Stunde<input id="rate" type="number" step="any" min="0" placeholder="z. B. 2"></label>
 <label>Euro pro Liter<input id="price" type="number" step="any" min="0" placeholder="z. B. 1,10"></label></div>
-<p id="cost"></p></section>
+<p id="cost"></p>
+<button id="save">Rechenwerte speichern</button>
+<small id="saved" role="status"></small></section>
+<button id="pdf" disabled>Zusammenfassung als PDF</button>
+<small>Im Druckdialog als PDF sichern.</small>
+<section id="report">
+<small>HEIZUNG　 /　 VERBRAUCHSSCHÄTZUNG</small>
+<h1>Brennerlaufzeit und Heizöl</h1>
+<p id="source"></p>
+<h2>Ergebnis für abgeschlossene Läufe</h2>
+<p id="result"></p>
+<p id="basis"></p>
+<h2>Zeitraum und Datenprüfung</h2>
+<p id="quality"></p>
+<h2>Berechnung</h2>
+<p>Laufzeit in Stunden × Durchsatz × Literpreis. Die Berechnung verwendet die angegebenen Werte für alle enthaltenen Läufe und rundet erst das Ergebnis. Undatierte Läufe zählen mit ihrer Dauer. Offene Läufe sind ausgeschlossen.</p>
+<small>Schätzung für konstanten Durchsatz. Keine geeichte Verbrauchsmessung.</small>
+</section>
 <p><button id="clear">Auswertung verwerfen</button></p>
 <small>Nur für diese Ansicht. Beim Verlassen der Seite werden die Messwerte verworfen.</small>
 <details><summary>Test ohne Gerät</summary><button id="sample">Beispieldaten ansehen</button></details>
@@ -36,12 +65,66 @@ const lengthOf=r=>r.duration??(r.end-r.start)
 const integer=n=>Number.isSafeInteger(n)&&n>=0
 let visible=30, shown=null, seconds=0, generation=0
 function warn(message){el('warn').textContent=message}
+const preferenceKey='heizung.rechenwerte.v1'
+function valid(rate,price){
+ return Number.isFinite(rate)&&rate>0&&Number.isFinite(price)&&price>=0
+}
+function preferences(){
+ return {rate:el('rate').valueAsNumber,price:el('price').valueAsNumber}
+}
+function restore(){
+ try{
+  const values=JSON.parse(localStorage.getItem(preferenceKey))
+  if(values && valid(values.rate,values.price)){
+   el('rate').value=values.rate
+   el('price').value=values.price
+   el('saved').textContent='Gespeicherte Werte geladen.'
+  }
+ }catch{el('saved').textContent='Browserspeicher nicht verfügbar.'}
+}
+el('save').onclick=()=>{
+ const values=preferences()
+ if(!valid(values.rate,values.price)){
+  el('saved').textContent='Durchsatz größer als null und Preis ab null eingeben.'
+  return
+ }
+ try{
+  localStorage.setItem(preferenceKey,JSON.stringify(values))
+  el('saved').textContent='Auf diesem Gerät im aktuellen Browser gespeichert.'
+ }catch{el('saved').textContent='Speichern fehlgeschlagen. Browserspeicher prüfen.'}
+}
 function calculate(){
  const liters=seconds/3600*el('rate').valueAsNumber, cost=liters*el('price').valueAsNumber
+ const {rate,price}=preferences()
+ el('pdf').disabled=!shown?.rows.length||!valid(rate,price)||!Number.isFinite(cost)
  const fmt=n=>n.toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})
  el('cost').textContent=liters>=0 && el('rate').valueAsNumber>0 ? fmt(liters)+' l'+(cost>=0?' · '+fmt(cost)+' €':''):'Durchsatz laut Wartungsbericht eingeben.'
 }
+function audit(data){
+ if(!data)return ''
+ const {rows,status,sync}=data
+ const dated=rows.filter(r=>r.start!==null)
+ const lines=[status?(sync.accepted?'Handyzeit übernommen.':'Handyzeit nicht übernommen. Uhr prüfen und nach Laufende erneut abrufen.'):'Beispieldaten · kein Zeitabgleich']
+ if(status?.logger_epoch!=null)lines.push('Loggerzeit beim Abruf · '+date(status.logger_epoch))
+ if(dated.length)lines.push('Datierte Läufe · '+date(dated[0].start)+' bis '+date(dated.at(-1).end))
+ if(rows.length)lines.push(rows.length+' Läufe · Nr. '+rows[0].seq+' bis '+rows.at(-1).seq+' · '+(rows.length-dated.length)+' ohne Datum')
+ if(status)lines.push('Speicher und Reihenfolge geprüft.')
+ if(status?.history_truncated||rows[0]?.seq>1)lines.push('Ältere Läufe nicht mehr im Speicher.')
+ if(status?.input_state)lines.push('Brenner aktiv. Offener Lauf nicht enthalten.')
+ return lines.join('\n')
+}
+el('pdf').onclick=()=>{
+ if(el('pdf').disabled)return
+ const {rate,price}=preferences()
+ el('source').textContent=shown.device+' · Abruf am '+date(shown.time)+' (Ortszeit)'
+ el('result').textContent=duration(seconds)+' · '+el('cost').textContent
+ el('basis').textContent=String(rate).replace('.',',')+' l/h × '+String(price).replace('.',',')+' €/l'
+ el('quality').textContent=[el('audit').textContent,el('warn').textContent].filter(Boolean).join('\n')
+ window.print()
+}
 function display(data){
+ for(const id of ['source','result','basis','quality'])el(id).textContent=''
+ el('audit').textContent=audit(data)
  shown=data
  const rows=data?.rows||[]
  seconds=rows.reduce((n,r)=>n+lengthOf(r),0)
@@ -62,7 +145,7 @@ function display(data){
 function clearView(){
  generation++
  visible=30
- for(const field of ['pass','rate','price'])el(field).value=''
+ el('pass').value=''
  warn('')
  display(null)
 }
@@ -76,7 +159,7 @@ el('sample').onclick=()=>{
  {seq:1,start:time-3600,end:time-3000},{seq:2,start:time-1200,end:time-600}]})
 }
 el('more').onclick=()=>{visible+=30;display(shown)}
-el('rate').oninput=el('price').oninput=calculate
+el('rate').oninput=el('price').oninput=()=>{el('saved').textContent='Änderungen noch nicht gespeichert.';calculate()}
 // Shelly Gen2+ RPC digest authentication over a single local WebSocket.
 async function sha(text){
  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))
@@ -148,23 +231,34 @@ async function download(token){
   const time=Math.floor(Date.now()/1000)
   const sync=await rpc('Script.SyncBurnerClock',{id:1,epoch:time})
   const status=await rpc('Script.GetBurnerStatus',{id:1})
-  if(!status.storage_ok)throw Error('Speicherfehler am Gerät')
+  if(!status.storage_ok)throw Error('Speicherfehler am Gerät · '+(status.recovery_warning||'Messungen prüfen'))
+  if(sync.accepted && (!status.phone_clock || !integer(status.logger_epoch)))throw Error('Handyzeit nicht bestätigt')
+  let previousEnd=0
+  let zero=0
   let cursor=(status.oldest_seq??1)-1
   const rows=[]
   while(cursor<(status.newest_seq??0)){
    const page=await rpc('Script.GetBurnerLog',{id:1,cursor,limit:15})
    if(!page.runs.length)throw Error('Unvollständiges Paket')
    for(const r of page.runs){
-    if(r.seq!==Math.max(cursor+1,status.oldest_seq)||r.seq>status.newest_seq)throw Error('Daten geändert. Erneut abrufen.')
+    if(r.seq!==cursor+1||r.seq>status.newest_seq)throw Error('Sequenzlücke oder geänderter Speicher bei Nr. '+(cursor+1)+'. Erneut abrufen.')
     if(r.start===null ? r.end!==null||!integer(r.duration) : !integer(r.start)||!integer(r.end)||r.end<r.start||r.duration!==undefined)throw Error('Ungültiger Lauf')
+    if(r.start!==null){
+     if(r.start<previousEnd)throw Error('Überlappende Läufe bei Nr. '+r.seq)
+     previousEnd=r.end
+    }
+    if(!lengthOf(r))zero++
     rows.push(r)
     cursor=r.seq
    }
   }
   if(token!==generation)return
   if(rows.length!==status.stored_runs)throw Error('Unvollständige Messung')
-  display({device,time,rows})
-  warn([!sync.accepted&&'Zeitabgleich zurückgestellt.',status.incomplete_interval&&'Unvollständiger Lauf.',status.recovery_warning].filter(Boolean).join(' '))
+  const final=await rpc('Script.GetBurnerStatus',{id:1})
+  if(token!==generation)return
+  if(!final.storage_ok||final.newest_seq!==status.newest_seq||final.oldest_seq!==status.oldest_seq)throw Error('Speicher geändert. Erneut abrufen.')
+  display({device,time,rows,status,sync})
+  warn([zero>0&&zero+' Läufe mit null Sekunden.',previousEnd>time+60&&'Messzeiten in der Zukunft. Handyuhr prüfen.',integer(status.logger_epoch)&&Math.abs(status.logger_epoch-time)>60&&'Uhren weichen um mehr als eine Minute ab.',status.incomplete_interval&&'Unvollständiger Lauf.',status.recovery_warning].filter(Boolean).join(' '))
  }finally{socket?.close()}
 }
 el('read').onclick=async()=>{
@@ -185,5 +279,6 @@ if(location.protocol==='http:' && location.hostname!=='localhost' && !simulator)
  el('read').hidden=true
 }
 if(simulator){el('settings').hidden=true;el('read').textContent='Vom Simulator abrufen'}
+restore()
 display(null)
 </script></html>
