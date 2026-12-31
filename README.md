@@ -2,7 +2,13 @@
 
 ## Handytest und Inbetriebnahme
 
-**Ohne Shelly** öffne die mitgelieferte `handy.html` in einem Browser mit JavaScript. Im Projekt erzeugt `npm run build` sie in `dist/`. Falls die Dateivorschau des Handys keine Skripte ausführt, verwende die Browseransicht unter `/handy` am laufenden Simulator. Sie enthält eine eigene Kopie des Loggers mit flüchtigem Speicher. **EIN → +10 min → AUS** ergibt 600 Sekunden. Neu laden löscht diesen Test. Für den gemeinsamen Test mit persistentem Speicher öffne nach `npm start` zuerst `/` und danach `/auswertung`. In der Auswertung sendet der Browser die Handyzeit. Die Uhr im Prüfstand zeigt weiterhin die simulierte Systemzeit.
+**Aufteilung** Nur `device/burner_logger.js` läuft auf dem i4 Gen3. Es gibt keine eigene Geräte-Webseite. Der Logger puffert Schaltzeiten im Ringspeicher. `npm run build` kopiert das Script und das separate Handyprogramm nach `dist/`. Die Handydatei enthält weder den Logger noch Schaltbefehle.
+
+**Handytest ohne Gerät** Öffne `handy.html` in einem Browser mit JavaScript. Tippe auf **Beispieldaten ansehen** oder importiere `beispiel.json`. Beide Varianten zeigen zwei zehnminütige Läufe getrennt vom Archiv. Bei 2 l/h und 1,10 €/l erscheinen 0,67 l und 0,73 €. Bei blockierter Dateivorschau die Auswertung über einen separaten statischen Webserver auf dem PC testen, beispielsweise im Projektordner mit `python3 -m http.server 8090 --directory public` im vertrauenswürdigen WLAN. Auf Android oder iPhone im Browser `http://PC-IP:8090/handy.html` aufrufen. Dieser Weg ist für Beispieldaten und Dateiimport gedacht. Kein Gerätepasswort in eine über HTTP geladene Seite eingeben.
+
+**Gemeinsamer Simulatortest** Mit `npm start` am PC den Prüfstand unter / öffnen. Nur dort Schaltvorgänge erzeugen. Unter /auswertung auf **Vom Simulator abrufen** tippen. Der Debugserver bleibt auf localhost.
+
+**Archiv** Der Abruf lädt neue Sequenzen in Seiten zu 15 Läufen, prüft den letzten Eintrag nochmals und aktualisiert nachträglich datierte Läufe. Unvollständige Übertragungen ersetzen das Archiv nicht. Regelmäßig abrufen, bevor der Ring alte Läufe überschreibt. Das Archiv bleibt lokal im Browserprofil und ist je Handy unabhängig. Eine Datei an einem anderen Pfad oder in einem anderen Browser kann einen anderen Speicher haben. Browserdaten können gelöscht werden oder voll sein. **Archiv sichern** speichert eine unverschlüsselte JSON-Datei. Zum Übertragen auf das zweite Handy dort **Archiv importieren** wählen. Nur ein Gerät pro Archiv. Bei Zurücksetzen des Loggers getrennte Profile verwenden, da Sequenznummern erneut vergeben werden können.
 
 **Rechnung** für einen einstufigen Ölbrenner mit konstantem Durchsatz. Summe der abgeschlossenen Sekunden im ausgelesenen Ringspeicher geteilt durch 3600, multipliziert mit Litern pro Stunde und anschließend mit Euro pro Liter. Beispiel für zehn Minuten bei 2 l/h und 1,10 €/l ergibt gerundet 0,33 l und 0,37 €. Gerechnet wird vor dem Runden. Den tatsächlichen Durchsatz vom Fachbetrieb bestätigen lassen. Vorlaufzeiten, modulierender Betrieb und fehlende Intervalle verfälschen das Ergebnis. Keine geeichte Abrechnung oder dauerhafte Archivierung.
 
@@ -10,12 +16,14 @@
 
 1. Typenschild i4 Gen3 AC prüfen. Versorgung und Eignung des Brennersignals samt Potentialen durch eine Elektrofachkraft prüfen und anschließen lassen. Keine improvisierte 230-V-Testschaltung. Ohne Versorgung gibt es kein Geräte-WLAN.
 2. Firmwareversion notieren. Geschützten Access Point und Geräteanmeldung einrichten. Ersten Eingang als Schalter konfigurieren. Zuerst nur `burner_logger.js` als Script **1** starten. Bei Fehlern zu Script.storage oder Script.addRpcHandler die Firmwareunterstützung klären. Die Beispiele unter device/examples werden nicht benötigt.
-3. Für die direkte Anzeige zusätzlich `anzeige.js` als Script **2** starten. Beide auf Autostart stellen. Die Anzeige benötigt HTTPServer.registerEndpoint. Bei abweichenden IDs die 1 in der RPC-Anfrage in public/handy.html vor dem Build anpassen und die 2 in der URL ändern.
-4. Handy mit dem Geräte-WLAN verbinden, auch wenn es kein Internet bietet. Dann [QR-Code](handy-qr.png) scannen oder http://192.168.33.1/script/2/heizung öffnen und als Lesezeichen speichern. Die Adresse setzt den üblichen AP-Standard voraus. Im Heimnetz die tatsächliche IP verwenden. Der QR enthält nur die URL. Ein WLAN-QR wäre separat und würde das WLAN-Passwort preisgeben.
-5. Mit einem zweiten Browser ohne Anmeldung prüfen, ob der direkte Abruf von /rpc/Script.GetBurnerLog?id=1 verweigert wird. Auch die Synchronisation muss geschützt sein. Bei ungeschütztem Zugriff das Netz isoliert halten. HTTP ist unverschlüsselt. Keine individuellen Schlüssel implementiert. Geräteadministrator-Zugang nicht als Leseschlüssel verteilen.
+3. Nur Script 1 auf Autostart stellen. Eine alte Anzeige aus Script 2 deaktivieren, falls installiert. Der bisherige QR-Code zur Anzeige entfällt.
+4. Handy mit dem geschützten Geräte-WLAN verbinden. Lokale Handydatei öffnen, **Vom Shelly abrufen** wählen, lokale IPv4-Adresse und Gerätepasswort eingeben und erneut abrufen. Der direkte Zugriff über ws://IP/rpc ist ein Prototyp. Er benötigt Web Crypto, WebSockets und die Freigabe für lokale Netzwerkzugriffe. iOS-Dateivorschau, Android-Dateimanager oder Browser können diese Funktionen blockieren. HTTPS-Seiten dürfen typischerweise kein unverschlüsseltes ws:// öffnen. Beide Plattformen und die Firmware sind noch am Gerät zu testen.
+5. Der Client fragt Shelly.GetDeviceInfo ab und setzt aktivierte Geräteauthentifizierung voraus. Danach verwendet er ausschließlich Script.SyncBurnerClock, Script.GetBurnerStatus und Script.GetBurnerLog. Die Zeitübertragung ist ein Schreibzugriff auf den Zeitbezug des Loggers. Das Gerätepasswort verbleibt nicht im Archiv. Digest verschlüsselt den Datenverkehr nicht. Keine Portfreigaben, ungenutzte Dienste wie Cloud und MQTT deaktivieren, getrenntes vertrauenswürdiges Netz verwenden.
+
+   **Sicherheitsgrenze** Diese Auswahl im Client sperrt keine anderen Firmware-Methoden. Vor dem Einsatz testen, dass alle drei Script-Methoden ohne Anmeldung verweigert werden. Die Geräteanmeldung gewährt administrative Rechte. Nur der Eigentümer sollte direkt abrufen. Anderen Personen eine Archivkopie geben. Für strikte Zugriffsbeschränkung ist zusätzlich eine auf Methoden beschränkte Vermittlung mit Netztrennung oder eine entsprechende Firmware-Funktion erforderlich. Keine individuellen Leseschlüssel implementiert.
 6. Im Stillstand Uhr prüfen, dann einen vollständigen echten Zyklus mit unabhängiger Zeitmessung vergleichen. Anzeige neu laden, Script neu starten und gespeicherten Lauf prüfen. Erst danach Dauerbetrieb bewerten.
 
-**Offline-Zeit** Beim Öffnen, erneuten Sichtbarwerden und manuellen Auslesen sendet die Geräteseite Unixsekunden an `Script.SyncBurnerClock`. WLAN allein genügt nicht. Der Logger ignoriert standardmäßig auch eine numerische Gerätezeit. Er verwendet Handyzeit plus verstrichene Uptime und verändert die Systemuhr nicht. Die Handyuhr muss korrekt sein. Eine falsche Uhr kann Messungen falsch datieren.
+**Offline-Zeit** Beim ausdrücklich gestarteten Abruf sendet das Handy Unixsekunden an `Script.SyncBurnerClock`. WLAN allein genügt nicht. Der Logger ignoriert standardmäßig auch eine numerische Gerätezeit. Er verwendet Handyzeit plus verstrichene Uptime und verändert die Systemuhr nicht. Die Handyuhr muss korrekt sein. Eine falsche Uhr kann Messungen falsch datieren.
 
 Ohne Handy speichert der Logger zunächst die Betriebssekunden beider Flanken. Der erste Abgleich datiert abgeschlossene und gerade laufende Messungen seit dem Scriptstart rückwirkend. Spätere Korrekturen erfolgen nur im Stillstand und ändern keine datierten Läufe. Überschneidungen mit der bekannten Historie werden abgewiesen. Bei `accepted:false` nach Laufende erneut auslesen und die Handyuhr prüfen.
 
@@ -27,7 +35,7 @@ Nach jedem Script- oder Gerätestart beginnt ein neuer Zeitabschnitt. Ältere un
 Mit Node.js ab Version 20 kannst du im Projektverzeichnis eine einzelne JavaScript-Datei auf dem virtuellen Shelly starten. Das erste Beispiel besteht aus einer Zeile: `console.log("Hallo Shelly!");`.
 
 ```sh
-npm start -- device/examples/01_hello.js
+npm start -- test-support/examples/01_hello.js
 ```
 
 Im Terminal erscheint `[SCRIPT] Hallo Shelly!`. Öffne `http://localhost:8080`, um dieselbe Ausgabe in der Script-Console zu sehen. Dort kannst du den Eingang schalten, die virtuelle Uhr vorspulen und das geladene Script neu starten. Die Ansicht zeigt die letzten 200 Console-Meldungen mit ihrer Stufe (log, warn oder error).
@@ -36,8 +44,8 @@ Im Terminal erscheint `[SCRIPT] Hallo Shelly!`. Öffne `http://localhost:8080`, 
 
 | Nächster Versuch | Startbefehl | Was du beobachten kannst |
 | --- | --- | --- |
-| Gerätestatus lesen | `npm start -- device/examples/02_device_status.js` | Eingang und Systemzeit erscheinen beim Start. Schalte EIN und starte das Script im Browser neu, um den neuen Wert zu lesen. |
-| Änderungen beobachten | `npm start -- device/examples/03_input_watch.js` | Klicke abwechselnd auf EIN und AUS. Jede Flanke erzeugt eine Ausgabe. |
+| Gerätestatus lesen | `npm start -- test-support/examples/02_device_status.js` | Eingang und Systemzeit erscheinen beim Start. Schalte EIN und starte das Script im Browser neu, um den neuen Wert zu lesen. |
+| Änderungen beobachten | `npm start -- test-support/examples/03_input_watch.js` | Klicke abwechselnd auf EIN und AUS. Jede Flanke erzeugt eine Ausgabe. |
 
 Alle Scripts erhalten dieselben simulierten Globals `Shelly`, `Script`, `Timer` und `console`. Eingang und Uhr gehören zum virtuellen Gerät. Der persistente Script-Speicher gehört zur jeweiligen Scriptdatei. Eigene Scripts bekommen unter `.sim/scripts/` je Dateipfad einen eigenen Speicher.
 
@@ -62,7 +70,7 @@ Der Server meldet `Simulator running at http://localhost:8080`. Diese Adresse im
 1. In einer frischen Simulation **Brenner EIN** drücken. Der Lauf ist aktiv, sein Datum noch unbekannt.
 2. **+10 min**, dann **Brenner AUS** drücken. Die Tabelle enthält jetzt den ersten Lauf mit 600 Sekunden Dauer. Unter **Zeit manuell einstellen** lassen sich Sekunden frei vorspulen oder Datum und Uhrzeit setzen.
 3. **Shelly neu starten** drücken. Die Uptime beginnt bei null, der Lauf bleibt in der Tabelle. Dasselbe lässt sich mit einem Prozessneustart prüfen: Server mit Strg+C beenden und aus demselben Verzeichnis erneut `npm start` ausführen.
-4. Vor einem Neustart die Auswertung öffnen, um gespeicherte Läufe zu datieren. Ein Neustart mitten im Lauf markiert ihn als unvollständig, weil die Kontinuität unbekannt ist.
+4. Vor einem Neustart in der Auswertung die Daten abrufen, um gespeicherte Läufe zu datieren. Ein Neustart mitten im Lauf markiert ihn als unvollständig, weil die Kontinuität unbekannt ist.
 
 ## Messdaten per HTTP lesen
 
@@ -129,7 +137,7 @@ Die Bedienelemente der Weboberfläche verwenden die lokalen Debug-Routen in der 
 | `POST /sim/crash` | `{"after":1}` | Script nach dem nächsten erfolgreichen Storage-Schreibvorgang unterbrechen |
 | `POST /sim/clear` | `{}` | Gesamten Script-Speicher löschen und den Logger neu initialisieren |
 
-**Zeitverlust testen.** Einen Lauf ohne Handy abschließen und neu starten. Einen zweiten Lauf abschließen und /auswertung öffnen. Nur der zweite Lauf erhält ein Datum, beide Dauern zählen.
+**Zeitverlust testen.** Einen Lauf ohne Handy abschließen und neu starten. Einen zweiten Lauf abschließen und in /auswertung die Daten abrufen. Nur der zweite Lauf erhält ein Datum, beide Dauern zählen.
 
 **Rückwärtskorrektur testen.** Nach einem datierten Lauf Script.SyncBurnerClock mit einem Zeitpunkt vor dessen Ende aufrufen. Der Logger antwortet mit accepted:false.
 

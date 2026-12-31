@@ -9,70 +9,222 @@ small{font-size:13px}b{color:#bbf392}button,input{font:inherit;border:0;border-r
 button{background:#b8ee88;font-weight:650;cursor:pointer;color:#143932}button:disabled{opacity:.5}
 div{display:flex;gap:10px}label{flex:1;font-size:14px}p{margin:8px 0}#warn{color:#972d0a}article{padding:10px 0;border-top:1px solid #ddd;font-size:14px}strong{float:right}
 </style>
-<small>SHELLY i4 GEN3　 /　 <span id="mode">GERÄT</span></small>
-<header><b id="state">Verbinde …</b><h1 id="total">–</h1>Gesamtlaufzeit · abgeschlossene Läufe
-<p id="clock"></p></header>
+<small>HEIZUNG　 /　 ARCHIV AUF DIESEM HANDY</small>
+<header><b id="name">Noch keine Daten</b><h1 id="total">–</h1>Gesamtlaufzeit · abgeschlossene Läufe
+<p id="stamp"></p></header>
 <p id="warn" role="alert"></p>
-<section hidden id="demo"><h2>Test ohne Strom</h2>
-<div><button id="switcher">EIN</button><button id="advance">+10 min</button></div>
-<p><small>Virtuelle Zeit. Beim Neuladen beginnt ein neuer Test.</small></p></section>
+<button id="read">Vom Shelly abrufen</button>
+<details id="settings"><summary>Verbindung und Zeitabgleich</summary>
+<label>Lokale IPv4-Adresse<input id="ip" value="192.168.33.1"></label>
+<label>Gerätepasswort<input id="pass" type="password" autocomplete="off"></label>
+<small>Nur im eigenen geschützten WLAN. Das Passwort wird nicht gespeichert. Der Abruf übermittelt die Handyzeit.</small></details>
 <section><h2>Heizöl · Schätzung</h2><div>
 <label>Liter pro Stunde<input id="rate" type="number" step="any" min="0" placeholder="z. B. 2"></label>
 <label>Euro pro Liter<input id="price" type="number" step="any" min="0" placeholder="z. B. 1,10"></label></div>
 <p id="cost"></p></section>
-<button id="reload">Neu auslesen</button>
-<section><h2 id="count">Läufe</h2><main></main></section>
+<section><h2>Lokale Daten</h2>
+<button id="sample">Beispieldaten ansehen</button>
+<p><button id="backup">Archiv sichern</button></p>
+<label>Archiv importieren<input type="file" id="file" accept=".json,application/json"></label>
+<small>Browserdaten können verloren gehen. Sichere dein Archiv regelmäßig als Datei.</small></section>
+<section><h2 id="count">Läufe</h2><main></main><button hidden id="more">Weitere anzeigen</button></section>
 <script>
+'use strict'
 const el=id=>document.getElementById(id)
-let rpc=async(method,params={})=>{
- const response=await fetch('/rpc/Script.'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:1,...params})})
- if(!response.ok)throw Error('RPC '+response.status+' · Anmeldung, Script 1 und Firmware prüfen')
- return response.json()
+const simulator=location.protocol!=='file:' && ['/auswertung','/handy'].includes(location.pathname)
+const key=simulator?'simulator-archive-v1':'burner-archive-v1'
+const date=t=>new Date(t*1000).toLocaleString('de-DE')
+const duration=n=>Math.floor(n/3600)+' h '+Math.floor(n/60)%60+' min '+n%60+' s'
+const lengthOf=r=>r.duration??(r.end-r.start)
+const integer=n=>Number.isSafeInteger(n)&&n>=0
+function merge(old, packet){
+ if(!packet || typeof packet.device!=='string'|| !packet.device || !Array.isArray(packet.rows) || !integer(packet.time))throw Error('Ungültiges Archiv')
+ if(old && old.device!==packet.device)throw Error('Anderes Gerät. Archive werden getrennt gehalten. Verwende ein eigenes Browserprofil.')
+ const map=new Map((old?.rows||[]).map(r=>[r.seq,r]))
+ for(const row of packet.rows){
+  const {seq,start,end,duration}=row
+  const undated=start===null && end===null
+  if(!integer(seq)||!seq||!(undated?integer(duration):integer(start)&&integer(end)&&end>=start&&duration===undefined))throw Error('Ungültiger Lauf')
+  const existing=map.get(seq)
+  if(existing){
+   if(lengthOf(existing)!==lengthOf(row)||existing.start!==null&&start!==null&&existing.start!==start)throw Error('Widersprüchliche Sequenz #'+seq+' · Archiv prüfen')
+   if(existing.start!==null)continue
+  }
+  map.set(seq,undated?{seq,start,end,duration}:{seq,start,end})
+ }
+ return {device:packet.device,time:Math.max(old?.time||0,packet.time),rows:[...map.values()].sort((a,b)=>a.seq-b.seq)}
 }
-// DEMO
-let seconds=0,busy=false
+let archive=null, preview=false, visible=30, shown=null, seconds=0
+function warn(message){el('warn').textContent=message}
 function calculate(){
  const liters=seconds/3600*el('rate').valueAsNumber, cost=liters*el('price').valueAsNumber
  const fmt=n=>n.toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})
  el('cost').textContent=liters>=0 && el('rate').valueAsNumber>0 ? fmt(liters)+' l'+(cost>=0?' · '+fmt(cost)+' €':''):'Durchsatz laut Wartungsbericht eingeben.'
 }
-function duration(n){return Math.floor(n/3600)+' h '+Math.floor(n/60)%60+' min '+n%60+' s'}
-function date(t){return new Date(t*1000).toLocaleString('de-DE')}
-async function read(sync=false){
- if(busy)return
- busy=true
- document.querySelectorAll('button').forEach(b=>b.disabled=true)
- try{
- const epoch=Math.floor(Date.now()/1000)
- const refused=sync && !(await rpc('SyncBurnerClock',{epoch})).accepted
- const s=await rpc('GetBurnerStatus')
- let cursor=0,rows=[]
- do{
- const page=await rpc('GetBurnerLog',{cursor,limit:15})
- rows.push(...page.runs)
- if(page.next_cursor!==null && !(page.next_cursor>cursor))throw Error('Ungültige Seite')
- cursor=page.next_cursor
- }while(cursor!==null)
- if(rows.length!==s.stored_runs || (rows.at(-1)?.seq??null)!==s.newest_seq)throw Error('Daten geändert. Erneut auslesen.')
- el('state').textContent=s.input_state?'Brenner EIN'+(s.current_start?' seit '+date(s.current_start):' · Start unbekannt'):'Brenner AUS'
- el('switcher').textContent=s.input_state?'AUS':'EIN'
- el('clock').textContent=s.time_synced?(s.phone_clock?'Handyzeit · ':'Gerätezeit · ')+date(s.logger_epoch):'Keine Uhrzeit'
- el('warn').textContent=[refused && 'Zeitabgleich zurückgestellt. Nach Laufende Uhr prüfen.',!s.time_synced && 'Handyzeit fehlt. Neu auslesen.',el('demo').hidden && s.time_synced && Math.abs(epoch-s.logger_epoch)>60 && 'Uhrzeit prüfen!',s.history_truncated && 'Ältere Läufe überschrieben.',!s.storage_ok && 'Speicherfehler',s.incomplete_interval && 'Unvollständiger Lauf',s.recovery_warning].filter(Boolean).join(' · ')
- seconds=rows.reduce((n,r)=>n+(r.duration??(r.end-r.start)),0)
+function display(data){
+ shown=data
+ const rows=data?.rows||[]
+ seconds=rows.reduce((n,r)=>n+lengthOf(r),0)
+ el('name').textContent=data?.device||'Noch keine Daten'
  el('total').textContent=duration(seconds)
- calculate()
+ el('stamp').textContent=data?'Stand · '+date(data.time):''
+ el('sample').textContent=preview?'Zurück zum Archiv':'Beispieldaten ansehen'
+ el('backup').disabled=!archive||preview
  el('count').textContent=rows.length+' Läufe · Ortszeit'
- document.querySelector('main').replaceChildren(...rows.reverse().map(r=>{
- const a=document.createElement('article')
- a.textContent='#'+r.seq+' · '+duration(r.duration??(r.end-r.start))
- a.append(document.createElement('br'),r.start===null?'Ohne Datum':date(r.start)+' → '+date(r.end))
- return a
+ if(rows.length && rows.at(-1).seq!==rows.length)el('count').textContent+=' · Lücken im Archiv'
+ calculate()
+ document.querySelector('main').replaceChildren(...rows.slice(-visible).reverse().map(r=>{
+  const a=document.createElement('article')
+  a.textContent='#'+r.seq+' · '+duration(lengthOf(r))
+  a.append(document.createElement('br'),r.start===null?'Ohne Datum':date(r.start)+' → '+date(r.end))
+  return a
  }))
- }catch(e){el('warn').textContent='Keine aktuellen Daten · '+e.message}
- finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}
+ el('more').hidden=rows.length<=visible
 }
+function store(packet){
+ const next=merge(archive,packet)
+ preview=false
+ archive=next
+ display(archive)
+ try{localStorage.setItem(key,JSON.stringify(next))}
+ catch{throw Error('Nur im Arbeitsspeicher. Jetzt Archiv sichern!')}
+}
+el('sample').onclick=()=>{
+ preview=!preview
+ const time=Math.floor(Date.now()/1000)
+ display(preview?{device:'BEISPIEL · getrennt vom Archiv',time,rows:[
+ {seq:1,start:time-3600,end:time-3000},{seq:2,start:time-1200,end:time-600}]}:archive)
+}
+el('more').onclick=()=>{visible+=30;display(shown)}
 el('rate').oninput=el('price').oninput=calculate
-el('reload').onclick=()=>read(el('demo').hidden)
-document.onvisibilitychange=()=>{if(!document.hidden && el('demo').hidden)read(true)}
-read(true)
+el('backup').onclick=()=>{
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(archive)],{type:'application/json'}))
+ link.download='Heizung-'+archive.time+'.json'
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+}
+el('file').onchange=async e=>{
+ try{
+  warn('')
+  const packet=JSON.parse(await e.target.files[0].text())
+  if(packet.device==='Beispiel'){
+   preview=true
+   display(merge(null,packet))
+  }else store(packet)
+ }catch(err){warn(err.message)}
+ e.target.value=''
+}
+// Shelly Gen2+ RPC digest authentication over a single local WebSocket.
+async function sha(text){
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))
+ return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('')
+}
+async function authenticate(info,password){
+ const {realm,nonce,nc=1,algorithm}=info
+ if(!realm||!nonce||algorithm!=='SHA-256')throw Error('Unbekannte Geräteanmeldung')
+ const cnonce=crypto.getRandomValues(new Uint32Array(1))[0]
+ const ha1=await sha('admin:'+realm+':'+password)
+ const ha2=await sha('dummy_method:dummy_uri')
+ const response=await sha([ha1,nonce,nc,cnonce,'auth',ha2].join(':'))
+ return {realm,username:'admin',nonce,cnonce,response,algorithm}
+}
+function exchange(socket,frame){
+ return new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>fail('Zeitüberschreitung'),8000)
+  function fail(reason){clearTimeout(timer);reject(Error(reason))}
+  socket.onerror=socket.onclose=()=>fail('WLAN oder Geräteadresse prüfen')
+  socket.onmessage=event=>{
+   try{
+    const reply=JSON.parse(event.data)
+    if(reply.id!==frame.id)return
+    clearTimeout(timer)
+    resolve(reply)
+   }catch{fail('Ungültige Geräteantwort')}
+  }
+  const send=()=>socket.send(JSON.stringify(frame))
+  if(socket.readyState===0)socket.onopen=send
+  else send()
+ })
+}
+async function download(){
+ let socket,id=0,verified=false
+ const password=el('pass').value
+ el('pass').value=''
+ async function rpc(method,params={}){
+  if(simulator){
+   const res=await fetch('/rpc/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(params)})
+   if(!res.ok)throw Error('Simulatorfehler '+res.status)
+   return res.json()
+  }
+  const frame={id:++id,src:'phone',method,params}
+  let reply=await exchange(socket,frame)
+  if(method==='Script.GetBurnerStatus' && !verified && reply.error?.code!==401){
+   throw Error('Geräteschutz für Status nicht bestätigt. Abruf gestoppt.')
+  }
+  if(reply.error?.code===401){
+   frame.auth=await authenticate(JSON.parse(reply.error.message),password)
+   reply=await exchange(socket,frame)
+  }
+  if(reply.error)throw Error('RPC '+reply.error.code+' · Anmeldung und Script 1 prüfen')
+  return reply.result
+ }
+ try{
+  let device='Simulator'
+  if(!simulator){
+   const ip=el('ip').value.trim()
+   if(!/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)||!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)||ip.split('.').some(x=>+x>255||String(+x)!==x))throw Error('Private IPv4-Adresse erforderlich')
+   if(!password||!crypto.subtle)throw Error('Gerätepasswort und Browser mit Web Crypto erforderlich')
+   socket=new WebSocket('ws://'+ip+'/rpc')
+   const info=await rpc('Shelly.GetDeviceInfo')
+   if(info.auth_en!==true||!info.id)throw Error('Bitte zuerst Geräteanmeldung aktivieren')
+   device=info.id
+   await rpc('Script.GetBurnerStatus',{id:1})
+   verified=true
+   if(archive && archive.device!==device)throw Error('Anderes Gerät als im Archiv')
+  }
+  const time=Math.floor(Date.now()/1000)
+  const sync=await rpc('Script.SyncBurnerClock',{id:1,epoch:time})
+  const status=await rpc('Script.GetBurnerStatus',{id:1})
+  if(!status.storage_ok)throw Error('Speicherfehler am Gerät')
+  // Revisit undated entries so a later clock sync can upgrade them.
+  const pending=archive?.rows.find(r=>r.start===null && r.seq>=status.oldest_seq)
+  const last=archive?.rows.at(-1)?.seq??0
+  if(last>(status.newest_seq??0))throw Error('Sequenz zurückgesetzt. Archiv prüfen.')
+  let cursor=pending?pending.seq-1:Math.max(0,last-1)
+  const rows=[]
+  while(cursor<(status.newest_seq??0)){
+   const page=await rpc('Script.GetBurnerLog',{id:1,cursor,limit:15})
+   if(!page.runs.length)throw Error('Unvollständiges Paket')
+   for(const r of page.runs){
+    if(r.seq!==Math.max(cursor+1,status.oldest_seq)||r.seq>status.newest_seq)throw Error('Daten geändert. Erneut abrufen.')
+    rows.push(r)
+    cursor=r.seq
+   }
+  }
+  store({device,time,rows})
+  warn([!sync.accepted&&'Zeitabgleich zurückgestellt.',status.incomplete_interval&&'Unvollständiger Lauf.',status.recovery_warning].filter(Boolean).join(' '))
+ }finally{socket?.close()}
+}
+el('read').onclick=async()=>{
+ warn('')
+ if(!simulator && location.protocol==='http:' && location.hostname!=='localhost'){
+  warn('Über HTTP nur Dateiimport. Keine Gerätedaten eingeben.')
+  return
+ }
+ if(!simulator&&!el('pass').value){el('settings').open=true;el('pass').focus();return}
+ el('read').disabled=el('file').disabled=true
+ try{await download()}catch(err){warn('Abruf · '+err.message)}
+ finally{el('read').disabled=el('file').disabled=false}
+}
+if(location.protocol==='http:' && location.hostname!=='localhost' && !simulator){
+ el('settings').hidden=true
+ el('read').hidden=true
+}
+if(simulator){el('settings').hidden=true;el('read').textContent='Vom Simulator abrufen'}
+try{
+ const raw=localStorage.getItem(key)
+ if(raw)archive=merge(null,JSON.parse(raw))
+}catch{warn('Lokales Archiv nicht lesbar. Sicherungsdatei verwenden.')}
+display(archive)
 </script></html>

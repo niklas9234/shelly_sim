@@ -2,8 +2,5 @@
 node_modules/
 coverage/
 *.log
-<<<<<<< HEAD
 dist/
-=======
 device/examples/
->>>>>>> d240f57 (device/examples aus Git entfernt und ignoriert)
