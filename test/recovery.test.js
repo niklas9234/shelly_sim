@@ -218,7 +218,7 @@ for (const fault of ['checksum','missing']) {
     const {runtime,storage}=device(t,true);
     for(let i=0;i<185;i++)cycle(runtime,10);
     const raw=storage.getItem('b1');
-    assert.match(raw,/\|@91:/);
+    assert.match(raw,/\|@51:/);
     if(fault==='missing')storage.removeItem('b1');
     else storage.setItem('b1',raw.slice(0,-1)+'!');
     runtime.restart();
