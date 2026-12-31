@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { Runtime } from '../src/runtime/runtime.js';
 import { Storage } from '../src/runtime/storage.js';
 
-const scriptSource = readFileSync(new URL('../device/burner_logger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../device/burner_logger.js', import.meta.url), 'utf8');
 export const epoch = 1_800_000_000;
 
-// Exercise the exact device file and a real, independent storage file per test.
-export function device(t) {
+// Legacy system-clock tests explicitly enable the optional clock source.
+export function device(t, offline = false) {
+  const scriptSource = offline ? source : source.replace('let useSystemClock = false;', 'let useSystemClock = true;');
   const dir = mkdtempSync(join(tmpdir(), 'shelly-logger-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'storage.json');

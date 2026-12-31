@@ -62,7 +62,7 @@ function renderHistory() {
   if (signature === historySignature) return;
   historySignature = signature;
   byId('history-body').replaceChildren(...rows.map(run => tr([
-    '#' + run.seq, stamp(run.start), stamp(run.end), duration(run.end - run.start)
+    '#' + run.seq, stamp(run.start), stamp(run.end), duration(run.duration ?? (run.end - run.start))
   ])));
   byId('empty').hidden = runs.length !== 0 || !state.running;
   byId('pager').hidden = pages <= 1;
@@ -79,7 +79,7 @@ function renderTrace() {
   canvas.height = Math.round(height * ratio);
   const ctx = canvas.getContext('2d');
   ctx.scale(ratio, ratio);
-  const right = state.epoch;
+  const right = state.status?.logger_epoch ?? state.epoch;
   const left = right - 3600;
   const x = t => Math.max(0, Math.min(1, (t - left) / 3600)) * width;
   const bottom = height - 6, top = 7;
@@ -95,7 +95,7 @@ function renderTrace() {
     segments.push({ start: state.status.current_start, end: right });
   }
   for (const run of segments) {
-    if (run.end < left || run.start > right || run.end < run.start) continue;
+    if (run.start === null || run.end < left || run.start > right || run.end < run.start) continue;
     const a = x(run.start), b = x(run.end);
     ctx.fillStyle = 'rgba(255,154,84,.13)';
     ctx.fillRect(a, top, b - a, bottom - top);
@@ -172,7 +172,7 @@ function render() {
   setText('run-count', s.stored_runs ?? (state.running ? state.runs.length : '–'));
   setText('sequence', 'Neueste Sequenz ' + (s.newest_seq ?? '–'));
   const started = Number.isFinite(s.current_start);
-  setText('open-run', started ? 'Aktiv' : state.running ? 'Keiner' : '–');
+  setText('open-run', started || s.pending_start ? "Aktiv" : state.running ? 'Keiner' : '–');
   setText('open-start', started ? 'Seit ' + stamp(s.current_start) + ' UTC' : 'Startzeit –');
   setText('storage-percent', number.format(bytes / (12 * 1024) * 100) + ' %');
   setText('storage-total', number.format(bytes) + ' von 12.288 Byte');

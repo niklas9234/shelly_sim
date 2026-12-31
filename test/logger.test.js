@@ -159,3 +159,63 @@ test('backward clock correction inside a long run is visible even if end would e
   cycle(runtime, 2);
   assert.equal(log(runtime).runs[0].seq, 1);
 });
+
+function phone(r, time) {
+  return r.rpc('Script.SyncBurnerClock', {epoch: time}).accepted;
+}
+
+test('offline default ignores numeric system time and dates completed and active runs', t => {
+  const {runtime:r} = device(t, true);
+  assert.equal(status(r).time_synced, false);
+  cycle(r, 10);
+  assert.deepEqual(log(r).runs, [{seq:1,start:null,end:null,duration:10}]);
+  assert.deepEqual(log(r,{from:0}).runs, []);
+  r.setInput(true);
+  r.advance(5);
+  assert.throws(() => phone(r, 123));
+  assert.equal(phone(r, epoch+115), true);
+  assert.equal(status(r).current_start, epoch+110);
+  assert.equal(phone(r, epoch+999), false);
+  r.advance(7);
+  r.setInput(false);
+  assert.deepEqual(log(r).runs, [
+    {seq:1,start:epoch+100,end:epoch+110},
+    {seq:2,start:epoch+110,end:epoch+122}
+  ]);
+  assert.equal(phone(r,epoch),false);
+  assert.equal(phone(r,epoch+130),true);
+  assert.equal(status(r).logger_epoch,epoch+130);
+});
+
+test('older boots retain durations without invented dates, including across block boundaries', t => {
+  const {runtime:r} = device(t, true);
+  cycle(r, 5);
+  r.restart({synced:false});
+  for(let i=0;i<80;i++) cycle(r, 10);
+  assert.equal(phone(r,epoch+800),true);
+  r.restart();
+  assert.equal(status(r).time_synced,false);
+  assert.equal(status(r).storage_ok,true);
+  const rows=log(r,{limit:100}).runs;
+  assert.equal(rows[0].duration,5);
+  assert.equal(rows[0].start,null);
+  assert.equal(rows[1].start,epoch);
+  assert.equal(rows[80].end,epoch+800);
+  cycle(r,20);
+  assert.equal(phone(r,epoch+810),false);
+  assert.equal(phone(r,epoch+820),true);
+});
+
+test('interrupted dating retains every duration without redating a previous boot', t => {
+  const {runtime:r} = device(t, true);
+  for (let i=0; i<60; i++) cycle(r, 7);
+  r.crashAfter(1);
+  assert.throws(() => phone(r, epoch+420));
+  r.restart();
+  assert.equal(phone(r, epoch+900), true);
+  const rows = log(r, {limit:100}).runs;
+  assert.equal(rows.length, 60);
+  assert.equal(rows[0].start, epoch);
+  assert.equal(rows.at(-1).start, null);
+  assert.ok(rows.every(row => (row.duration ?? (row.end-row.start)) === 7));
+});

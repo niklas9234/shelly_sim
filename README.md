@@ -1,4 +1,28 @@
-# Shelly i4 Gen4 zum Ausprobieren
+# Shelly i4 Gen3 zum Ausprobieren
+
+## Handytest und Inbetriebnahme
+
+**Ohne Shelly** öffne die mitgelieferte `handy.html` in einem Browser mit JavaScript. Im Projekt erzeugt `npm run build` sie in `dist/`. Falls die Dateivorschau des Handys keine Skripte ausführt, verwende die Browseransicht unter `/handy` am laufenden Simulator. Sie enthält eine eigene Kopie des Loggers mit flüchtigem Speicher. **EIN → +10 min → AUS** ergibt 600 Sekunden. Neu laden löscht diesen Test. Für den gemeinsamen Test mit persistentem Speicher öffne nach `npm start` zuerst `/` und danach `/auswertung`. In der Auswertung sendet der Browser die Handyzeit. Die Uhr im Prüfstand zeigt weiterhin die simulierte Systemzeit.
+
+**Rechnung** für einen einstufigen Ölbrenner mit konstantem Durchsatz. Summe der abgeschlossenen Sekunden im ausgelesenen Ringspeicher geteilt durch 3600, multipliziert mit Litern pro Stunde und anschließend mit Euro pro Liter. Beispiel für zehn Minuten bei 2 l/h und 1,10 €/l ergibt gerundet 0,33 l und 0,37 €. Gerechnet wird vor dem Runden. Den tatsächlichen Durchsatz vom Fachbetrieb bestätigen lassen. Vorlaufzeiten, modulierender Betrieb und fehlende Intervalle verfälschen das Ergebnis. Keine geeichte Abrechnung oder dauerhafte Archivierung.
+
+**Erster Gerätetest** (noch offen)
+
+1. Typenschild i4 Gen3 AC prüfen. Versorgung und Eignung des Brennersignals samt Potentialen durch eine Elektrofachkraft prüfen und anschließen lassen. Keine improvisierte 230-V-Testschaltung. Ohne Versorgung gibt es kein Geräte-WLAN.
+2. Firmwareversion notieren. Geschützten Access Point und Geräteanmeldung einrichten. Ersten Eingang als Schalter konfigurieren. Zuerst nur `burner_logger.js` als Script **1** starten. Bei Fehlern zu Script.storage oder Script.addRpcHandler die Firmwareunterstützung klären. Die Beispiele unter device/examples werden nicht benötigt.
+3. Für die direkte Anzeige zusätzlich `anzeige.js` als Script **2** starten. Beide auf Autostart stellen. Die Anzeige benötigt HTTPServer.registerEndpoint. Bei abweichenden IDs die 1 in der RPC-Anfrage in public/handy.html vor dem Build anpassen und die 2 in der URL ändern.
+4. Handy mit dem Geräte-WLAN verbinden, auch wenn es kein Internet bietet. Dann [QR-Code](handy-qr.png) scannen oder http://192.168.33.1/script/2/heizung öffnen und als Lesezeichen speichern. Die Adresse setzt den üblichen AP-Standard voraus. Im Heimnetz die tatsächliche IP verwenden. Der QR enthält nur die URL. Ein WLAN-QR wäre separat und würde das WLAN-Passwort preisgeben.
+5. Mit einem zweiten Browser ohne Anmeldung prüfen, ob der direkte Abruf von /rpc/Script.GetBurnerLog?id=1 verweigert wird. Auch die Synchronisation muss geschützt sein. Bei ungeschütztem Zugriff das Netz isoliert halten. HTTP ist unverschlüsselt. Keine individuellen Schlüssel implementiert. Geräteadministrator-Zugang nicht als Leseschlüssel verteilen.
+6. Im Stillstand Uhr prüfen, dann einen vollständigen echten Zyklus mit unabhängiger Zeitmessung vergleichen. Anzeige neu laden, Script neu starten und gespeicherten Lauf prüfen. Erst danach Dauerbetrieb bewerten.
+
+**Offline-Zeit** Beim Öffnen, erneuten Sichtbarwerden und manuellen Auslesen sendet die Geräteseite Unixsekunden an `Script.SyncBurnerClock`. WLAN allein genügt nicht. Der Logger ignoriert standardmäßig auch eine numerische Gerätezeit. Er verwendet Handyzeit plus verstrichene Uptime und verändert die Systemuhr nicht. Die Handyuhr muss korrekt sein. Eine falsche Uhr kann Messungen falsch datieren.
+
+Ohne Handy speichert der Logger zunächst die Betriebssekunden beider Flanken. Der erste Abgleich datiert abgeschlossene und gerade laufende Messungen seit dem Scriptstart rückwirkend. Spätere Korrekturen erfolgen nur im Stillstand und ändern keine datierten Läufe. Überschneidungen mit der bekannten Historie werden abgewiesen. Bei `accepted:false` nach Laufende erneut auslesen und die Handyuhr prüfen.
+
+Nach jedem Script- oder Gerätestart beginnt ein neuer Zeitabschnitt. Ältere undatierte Läufe behalten ihre Dauer und zählen zur Schätzung. Die API liefert für sie `start:null`, `end:null` und `duration` in Sekunden. Zeitfilter lassen sie aus. Intern markiert ein viertes CSV-Feld `u` die relativen Werte, jeweils um 100000000000 erhöht, damit die Umrechnung im selben Speicherblock Platz hat. Bei unterbrochener Umrechnung bleiben noch nicht aktualisierte Blöcke undatiert. Die optionale Einstellung `useSystemClock = true` ist für separat synchronisierte Anlagen mit dem bisherigen Zeitverhalten vorgesehen.
+
+## Beispiele
+
 
 Mit Node.js ab Version 20 kannst du im Projektverzeichnis eine einzelne JavaScript-Datei auf dem virtuellen Shelly starten. Das erste Beispiel besteht aus einer Zeile: `console.log("Hallo Shelly!");`.
 
@@ -35,10 +59,10 @@ npm start
 
 Der Server meldet `Simulator running at http://localhost:8080`. Diese Adresse im lokalen Browser öffnen. Das Projekt nutzt Node-Bordmittel und braucht weder zusätzliche npm-Pakete noch Zugangsdaten. Für eine andere Portnummer lässt sich beispielsweise unter Linux oder macOS `PORT=3000 npm start` verwenden. `HOST` steuert die Bind-Adresse (Vorgabe `127.0.0.1`), `SIM_DIR` das Datenverzeichnis (Vorgabe `.sim`). Der Server läuft ohne Authentifizierung.
 
-1. In einer frischen Simulation steht die Uhr auf dem 11. Dezember 2026, 17:00:00 UTC. **Brenner EIN** drücken. Der offene Lauf zeigt seinen Start, die Intervalltabelle bleibt leer.
+1. In einer frischen Simulation **Brenner EIN** drücken. Der Lauf ist aktiv, sein Datum noch unbekannt.
 2. **+10 min**, dann **Brenner AUS** drücken. Die Tabelle enthält jetzt den ersten Lauf mit 600 Sekunden Dauer. Unter **Zeit manuell einstellen** lassen sich Sekunden frei vorspulen oder Datum und Uhrzeit setzen.
 3. **Shelly neu starten** drücken. Die Uptime beginnt bei null, der Lauf bleibt in der Tabelle. Dasselbe lässt sich mit einem Prozessneustart prüfen: Server mit Strg+C beenden und aus demselben Verzeichnis erneut `npm start` ausführen.
-4. Zum Vergleich während eines zweiten Laufs neu starten. Solange der Eingang EIN bleibt, läuft der gespeicherte Start weiter. Unter **Speicherdiagnose** lässt sich der Eingang beim Neustart gezielt auf AUS setzen. Der Logger meldet dann den unvollständigen Lauf. Sein tatsächliches Ende ist unbekannt.
+4. Vor einem Neustart die Auswertung öffnen, um gespeicherte Läufe zu datieren. Ein Neustart mitten im Lauf markiert ihn als unvollständig, weil die Kontinuität unbekannt ist.
 
 ## Messdaten per HTTP lesen
 
@@ -52,10 +76,10 @@ curl -sS -X POST http://localhost:8080/rpc/Script.GetBurnerLog \
   -H 'Content-Type: application/json' -d '{"id":1,"cursor":0,"limit":50}'
 ```
 
-Nach dem ersten zehnminütigen Beispiel liefert der zweite Aufruf bei frischem Speicher:
+Nach dem ersten zehnminütigen Beispiel ohne Handyabgleich liefert der zweite Aufruf bei frischem Speicher folgendes Ergebnis.
 
 ```json
-{"runs":[{"seq":1,"start":1797008400,"end":1797009000}],"next_cursor":null}
+{"runs":[{"seq":1,"start":null,"end":null,"duration":600}],"next_cursor":null}
 ```
 
 `from` und `to` sind optionale UTC-Unixsekunden. Ein Lauf wird geliefert, wenn `end >= from` und `start <= to`. Die Antwort enthält das **ganze** Intervall. Beispielsweise liefert ein Fenster mitten in dem zehnminütigen Lauf trotzdem beide gemessenen Flanken. `cursor` ist die letzte bereits gelesene Sequenz, die nächste Seite beginnt danach. `limit` hat den Standardwert 50 und ein Maximum von 100. Solange `next_cursor` einen Wert enthält, diesen als neuen `cursor` mit denselben Zeitfiltern senden.
@@ -105,9 +129,9 @@ Die Bedienelemente der Weboberfläche verwenden die lokalen Debug-Routen in der 
 | `POST /sim/crash` | `{"after":1}` | Script nach dem nächsten erfolgreichen Storage-Schreibvorgang unterbrechen |
 | `POST /sim/clear` | `{}` | Gesamten Script-Speicher löschen und den Logger neu initialisieren |
 
-**Zeitverlust testen.** Mit unsynchronisierter Uhr neu starten, zehn Sekunden vorspulen, dann die Uhr synchronisieren. Die Uptime läuft durch. Ein ohne gültige Uhr beobachteter Start lässt sich nachträglich keinem verlässlichen UTC-Zeitpunkt zuordnen. Der Logger wartet auf die nächste messbare Einschaltflanke. Ein bereits vor dem Neustart sicher gespeicherter Start kann nach der Synchronisation mit einer beobachteten Ausschaltflanke abgeschlossen werden.
+**Zeitverlust testen.** Einen Lauf ohne Handy abschließen und neu starten. Einen zweiten Lauf abschließen und /auswertung öffnen. Nur der zweite Lauf erhält ein Datum, beide Dauern zählen.
 
-**Rückwärtskorrektur testen.** Während eines laufenden Intervalls vorspulen und die UTC-Uhr zurückstellen. Erkennt das Script anhand der Systemzeit und der monotonen Uptime einen Rücksprung, verwirft es den offenen Lauf. `incomplete_start` hält dessen Start für die Diagnose fest. Erst die nächste beobachtete Einschaltflanke eröffnet einen neuen Lauf.
+**Rückwärtskorrektur testen.** Nach einem datierten Lauf Script.SyncBurnerClock mit einem Zeitpunkt vor dessen Ende aufrufen. Der Logger antwortet mit accepted:false.
 
 **Unterbrochenes Schreiben testen.** Einen Lauf starten, vorspulen, einen Ausfall nach einem Schreibvorgang vormerken und den Brenner ausschalten. Beim Ausfall stoppt die Script-Laufzeit. **Shelly neu starten** initialisiert sie aus den bis dahin dauerhaft geschriebenen Werten. Danach Historie, Sequenzgrenzen und Recovery-Warnung prüfen. Das modelliert einen Ausfall zwischen einzelnen Storage-Operationen.
 
@@ -115,7 +139,7 @@ Die Bedienelemente der Weboberfläche verwenden die lokalen Debug-Routen in der 
 
 ## Gerätescript und Firmware
 
-Der Server lädt `device/burner_logger.js` als Text in einen eigenen Node-VM-Kontext. Zum Übertragen auf den i4 Gen4 den ersten Eingang als Schalter mit ablesbarem Zustand konfigurieren, im Shelly-Script-Editor einen Slot anlegen, den Inhalt dieser einen Datei einfügen, speichern, starten und den automatischen Start aktivieren. Dann die Statusmethode mit der tatsächlichen Slotnummer abrufen und einen beobachteten Schaltzyklus prüfen. Voraussetzung ist Firmware mit `Script.storage` und `Script.addRpcHandler`. Das unten verlinkte Hardwarebeispiel verwendet eigene RPC-Handler ab Firmware 2.0.0 und wurde auf einem Pro 1 getestet. Die Verifikation auf einem i4 Gen4 steht aus.
+Der Server lädt `device/burner_logger.js` als Text in einen eigenen Node-VM-Kontext. Zum Übertragen auf den i4 Gen3 den ersten Eingang als Schalter mit ablesbarem Zustand konfigurieren, im Shelly-Script-Editor einen Slot anlegen, den Inhalt dieser einen Datei einfügen, speichern, starten und den automatischen Start aktivieren. Dann die Statusmethode mit der tatsächlichen Slotnummer abrufen und einen beobachteten Schaltzyklus prüfen. Voraussetzung ist Firmware mit `Script.storage` und `Script.addRpcHandler`. Das unten verlinkte Hardwarebeispiel verwendet eigene RPC-Handler ab Firmware 2.0.0 und wurde auf einem Pro 1 getestet. Die Verifikation auf einem i4 Gen3 steht aus.
 
 | Eigenschaft | Modell im Brennerlabor |
 | --- | --- |

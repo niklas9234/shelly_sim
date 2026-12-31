@@ -1,0 +1,78 @@
+<!doctype html><html lang="de"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brenner · Laufzeiten</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:22px 16px;max-width:520px;background:#eff3ef;color:#143932;font:16px/1.5 system-ui}
+section,header{padding:18px;border-radius:20px;margin:14px 0;background:white}
+header{background:#103d37;color:white}h1{font-size:36px;margin:8px 0}h2{font-size:17px;margin:0 0 10px}
+small{font-size:13px}b{color:#bbf392}button,input{font:inherit;border:0;border-radius:12px;padding:12px;width:100%;background:#edf3f0;color:inherit}
+button{background:#b8ee88;font-weight:650;cursor:pointer;color:#143932}button:disabled{opacity:.5}
+div{display:flex;gap:10px}label{flex:1;font-size:14px}p{margin:8px 0}#warn{color:#972d0a}article{padding:10px 0;border-top:1px solid #ddd;font-size:14px}strong{float:right}
+</style>
+<small>SHELLY i4 GEN3　 /　 <span id="mode">GERÄT</span></small>
+<header><b id="state">Verbinde …</b><h1 id="total">–</h1>Gesamtlaufzeit · abgeschlossene Läufe
+<p id="clock"></p></header>
+<p id="warn" role="alert"></p>
+<section hidden id="demo"><h2>Test ohne Strom</h2>
+<div><button id="switcher">EIN</button><button id="advance">+10 min</button></div>
+<p><small>Virtuelle Zeit. Beim Neuladen beginnt ein neuer Test.</small></p></section>
+<section><h2>Heizöl · Schätzung</h2><div>
+<label>Liter pro Stunde<input id="rate" type="number" step="any" min="0" placeholder="z. B. 2"></label>
+<label>Euro pro Liter<input id="price" type="number" step="any" min="0" placeholder="z. B. 1,10"></label></div>
+<p id="cost"></p></section>
+<button id="reload">Neu auslesen</button>
+<section><h2 id="count">Läufe</h2><main></main></section>
+<script>
+const el=id=>document.getElementById(id)
+let rpc=async(method,params={})=>{
+ const response=await fetch('/rpc/Script.'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:1,...params})})
+ if(!response.ok)throw Error('RPC '+response.status+' · Anmeldung, Script 1 und Firmware prüfen')
+ return response.json()
+}
+// DEMO
+let seconds=0,busy=false
+function calculate(){
+ const liters=seconds/3600*el('rate').valueAsNumber, cost=liters*el('price').valueAsNumber
+ const fmt=n=>n.toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})
+ el('cost').textContent=liters>=0 && el('rate').valueAsNumber>0 ? fmt(liters)+' l'+(cost>=0?' · '+fmt(cost)+' €':''):'Durchsatz laut Wartungsbericht eingeben.'
+}
+function duration(n){return Math.floor(n/3600)+' h '+Math.floor(n/60)%60+' min '+n%60+' s'}
+function date(t){return new Date(t*1000).toLocaleString('de-DE')}
+async function read(sync=false){
+ if(busy)return
+ busy=true
+ document.querySelectorAll('button').forEach(b=>b.disabled=true)
+ try{
+ const epoch=Math.floor(Date.now()/1000)
+ const refused=sync && !(await rpc('SyncBurnerClock',{epoch})).accepted
+ const s=await rpc('GetBurnerStatus')
+ let cursor=0,rows=[]
+ do{
+ const page=await rpc('GetBurnerLog',{cursor,limit:15})
+ rows.push(...page.runs)
+ if(page.next_cursor!==null && !(page.next_cursor>cursor))throw Error('Ungültige Seite')
+ cursor=page.next_cursor
+ }while(cursor!==null)
+ if(rows.length!==s.stored_runs || (rows.at(-1)?.seq??null)!==s.newest_seq)throw Error('Daten geändert. Erneut auslesen.')
+ el('state').textContent=s.input_state?'Brenner EIN'+(s.current_start?' seit '+date(s.current_start):' · Start unbekannt'):'Brenner AUS'
+ el('switcher').textContent=s.input_state?'AUS':'EIN'
+ el('clock').textContent=s.time_synced?(s.phone_clock?'Handyzeit · ':'Gerätezeit · ')+date(s.logger_epoch):'Keine Uhrzeit'
+ el('warn').textContent=[refused && 'Zeitabgleich zurückgestellt. Nach Laufende Uhr prüfen.',!s.time_synced && 'Handyzeit fehlt. Neu auslesen.',el('demo').hidden && s.time_synced && Math.abs(epoch-s.logger_epoch)>60 && 'Uhrzeit prüfen!',s.history_truncated && 'Ältere Läufe überschrieben.',!s.storage_ok && 'Speicherfehler',s.incomplete_interval && 'Unvollständiger Lauf',s.recovery_warning].filter(Boolean).join(' · ')
+ seconds=rows.reduce((n,r)=>n+(r.duration??(r.end-r.start)),0)
+ el('total').textContent=duration(seconds)
+ calculate()
+ el('count').textContent=rows.length+' Läufe · Ortszeit'
+ document.querySelector('main').replaceChildren(...rows.reverse().map(r=>{
+ const a=document.createElement('article')
+ a.textContent='#'+r.seq+' · '+duration(r.duration??(r.end-r.start))
+ a.append(document.createElement('br'),r.start===null?'Ohne Datum':date(r.start)+' → '+date(r.end))
+ return a
+ }))
+ }catch(e){el('warn').textContent='Keine aktuellen Daten · '+e.message}
+ finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}
+}
+el('rate').oninput=el('price').oninput=calculate
+el('reload').onclick=()=>read(el('demo').hidden)
+document.onvisibilitychange=()=>{if(!document.hidden && el('demo').hidden)read(true)}
+read(true)
+</script></html>
